@@ -19,6 +19,11 @@ func _run() -> void:
 	_expect(client._composer.editable, "An active session accepts a draft")
 	_expect(not client._send_button.disabled, "A ready session can send")
 	_expect(client._hud_conversation.visible, "Conversation is visible")
+	_expect(not client._hud_sidebar.visible and client._points_button.visible, "Briefing is available without covering the room")
+	var original_top: float = client._hud_conversation.offset_top
+	client._toggle_reading()
+	_expect(client._hud_conversation.offset_top < original_top, "Expanded reading uses more of the screen")
+	client._toggle_reading()
 	var paper := client._hud_conversation.get_theme_stylebox("panel") as StyleBoxFlat
 	_expect(paper != null and is_equal_approx(paper.bg_color.a, 1.0), "Reading surface is opaque")
 	_expect(client._composer.get_theme_font_size("font_size") >= 20, "Composer text is at least 20 logical pixels")

@@ -30,6 +30,14 @@ func _run() -> void:
 			if seat == null:
 				continue
 			_expect(seat.get_node_or_null("Delegate_" + actor_id) != null, "%s delegate occupies the expected seat" % actor_id)
+			var flag_name: String = ["United_Kingdom", "France", "China"][index]
+			var flag := seat.get_node_or_null("TableFlag_" + flag_name)
+			var layer_name: String = "UnionBlueField" if actor_id == "britain" else "Stripe_01"
+			var front := flag.get_node_or_null(layer_name) as MeshInstance3D if flag != null else null
+			var back := flag.get_node_or_null("Reverse_" + layer_name) as MeshInstance3D if flag != null else null
+			_expect(front != null and back != null, "%s flag has both faces" % actor_id)
+			if front != null and back != null:
+				_expect(is_equal_approx(front.position.z, -back.position.z), "%s flag layers mirror" % actor_id)
 			var chair := seat.get_node_or_null("Chair") as Node3D
 			_expect(chair != null and chair.visible == (actor_id == "britain"), "%s chair visibility matches player role" % actor_id)
 

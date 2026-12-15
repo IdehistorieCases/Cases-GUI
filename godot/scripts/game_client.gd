@@ -93,6 +93,7 @@ var _hud_header: PanelContainer
 var _hud_sidebar: PanelContainer
 var _hud_conversation: PanelContainer
 var _points_button: Button
+var _reading_button: Button
 var _room_button: Button
 var _speaker_button: Button
 var _notice_label: Label
@@ -107,6 +108,7 @@ var _starter_issues: Array = []
 var _expanded_issues: Dictionary = {}
 var _compact_points := false
 var _room_only := false
+var _reading_focus := false
 var _speaker_view := false
 var _reduced_motion := false
 var _font_scale := 1.0
@@ -212,17 +214,6 @@ func _populate_delegates(room: Node3D, scenario: Dictionary) -> void:
 		if animation_player != null and animation_player.has_animation("SeatedIdle"):
 			animation_player.play("SeatedIdle")
 			_delegate_players[actor_id] = animation_player
-		if not is_player_seat:
-			var nameplate := Label3D.new()
-			nameplate.name = "DelegateNameplate"
-			nameplate.text = label_by_actor[actor_id]
-			nameplate.position = Vector3(0.0, 2.05, 0.0)
-			nameplate.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-			nameplate.font_size = 24
-			nameplate.pixel_size = 0.006
-			nameplate.outline_size = 4
-			nameplate.modulate = Color(0.96, 0.88, 0.67, 1.0)
-			seat.add_child(nameplate)
 
 	room.call("set_player_seat_index", player_seat_index)
 	_update_camera()
@@ -308,7 +299,6 @@ func _apply_layout() -> void:
 	if not is_inside_tree() or _hud_conversation == null:
 		return
 	var viewport_size := get_viewport().get_visible_rect().size
-	var compact := viewport_size.x < 1050.0 or _font_scale > 1.15
 	var margin := 14.0
 	var header_height := maxf(64.0, 54.0 * _font_scale)
 	_hud_header.anchor_right = 1.0
@@ -316,32 +306,47 @@ func _apply_layout() -> void:
 	_hud_header.offset_top = 10.0
 	_hud_header.offset_right = -margin
 	_hud_header.offset_bottom = 10.0 + header_height
+
+	# Keep the delegates visible above the reading surface. The briefing is
+	# available from the same navigation on every screen size.
+	var top := maxf(header_height + 22.0, viewport_size.y * (0.50 if viewport_size.y < 700.0 else 0.53))
+	if _reading_focus or _font_scale > 1.15:
+		top = header_height + 22.0
+	_hud_sidebar.anchor_left = 0.0
+	_hud_sidebar.anchor_right = 1.0
+	_hud_sidebar.anchor_top = 0.0
 	_hud_sidebar.anchor_bottom = 1.0
 	_hud_sidebar.offset_left = margin
-	_hud_sidebar.offset_top = 20.0 + header_height
-	_hud_sidebar.offset_right = minf(310.0 * _font_scale, viewport_size.x - margin)
+	_hud_sidebar.offset_right = -margin
+	_hud_sidebar.offset_top = top
 	_hud_sidebar.offset_bottom = -margin
-	_hud_sidebar.visible = not _room_only and (not compact or _compact_points)
+	_hud_sidebar.visible = not _room_only and _compact_points
 	_hud_conversation.anchor_left = 0.0
 	_hud_conversation.anchor_right = 1.0
 	_hud_conversation.anchor_top = 0.0
 	_hud_conversation.anchor_bottom = 1.0
-	_hud_conversation.offset_left = margin if compact else _hud_sidebar.offset_right + 14.0
+	_hud_conversation.offset_left = margin
 	_hud_conversation.offset_right = -margin
-	_hud_conversation.offset_top = maxf(120.0 + header_height, minf(viewport_size.y * 0.31, 290.0))
+	_hud_conversation.offset_top = top
 	_hud_conversation.offset_bottom = -margin
-	_hud_conversation.visible = not _room_only and not (compact and _compact_points)
-	_points_button.visible = compact and not _room_only
+	_hud_conversation.visible = not _room_only and not _compact_points
+	_points_button.visible = not _room_only
 	_points_button.text = "Samtale" if _compact_points else "Punkter"
+	_reading_button.visible = not _room_only
+	_reading_button.text = "Tilbage til rum" if _reading_focus else "Udvid tekst"
 	_header_status.visible = viewport_size.x >= 970.0 and _font_scale <= 1.15
-	_connect_button.visible = viewport_size.x >= 850.0 and _font_scale <= 1.15
+	_connect_button.visible = viewport_size.x >= 1100.0 and _font_scale <= 1.15
 	_room_button.text = "Vis samtale" if _room_only else "Vis rum"
-	_speaker_button.visible = not _room_only and viewport_size.x >= 680.0
+	_speaker_button.visible = not _room_only and viewport_size.x >= 850.0
 	_speaker_button.text = "Oversigt" if _speaker_view else "Vis taler"
-	# Keep the transcript usable on small displays.
 	_composer.custom_minimum_size = Vector2(0, 86.0 * _font_scale)
 	_send_button.custom_minimum_size = Vector2(110.0 * _font_scale, 38.0 * _font_scale)
 	_complete_button.custom_minimum_size = Vector2(110.0 * _font_scale, 38.0 * _font_scale)
+
+
+func _toggle_reading() -> void:
+	_reading_focus = not _reading_focus
+	_apply_layout()
 
 
 func _toggle_points() -> void:
@@ -378,9 +383,15 @@ func _update_camera() -> void:
 func _build_header() -> PanelContainer:
 	var panel := _make_panel(COLOR_PAPER, COLOR_RULE)
 	panel.name = "TopBar"
+	var padding := MarginContainer.new()
+	padding.add_theme_constant_override("margin_left", 14)
+	padding.add_theme_constant_override("margin_right", 14)
+	padding.add_theme_constant_override("margin_top", 4)
+	padding.add_theme_constant_override("margin_bottom", 4)
+	panel.add_child(padding)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
-	panel.add_child(row)
+	padding.add_child(row)
 	var brand := _make_label("CASES · Paris 1919", 20, COLOR_GOLD, true)
 	brand.autowrap_mode = TextServer.AUTOWRAP_OFF
 	brand.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
@@ -395,6 +406,9 @@ func _build_header() -> PanelContainer:
 	_points_button = _make_button("Punkter", false)
 	_points_button.pressed.connect(_toggle_points)
 	row.add_child(_points_button)
+	_reading_button = _make_button("Udvid tekst", false)
+	_reading_button.pressed.connect(_toggle_reading)
+	row.add_child(_reading_button)
 	_speaker_button = _make_button("Vis taler", false)
 	_speaker_button.pressed.connect(_toggle_speaker)
 	row.add_child(_speaker_button)

@@ -197,6 +197,22 @@ func _add_table_flag(participant: Node3D, country: String) -> void:
 			_add_striped_flag(flag, str(style.get("layout", "vertical")), style.get("colors", []))
 		_:
 			_add_striped_flag(flag, "vertical", [Color8(0, 85, 164), Color8(255, 255, 255), Color8(239, 65, 53)])
+	# The edge is visible from both sides. Mirror the colored layers behind
+	# it so a flag viewed from the player's seat retains its design.
+	_mirror_flag_decoration(flag)
+
+
+func _mirror_flag_decoration(flag: Node3D) -> void:
+	for child in flag.get_children():
+		if not child is MeshInstance3D or str(child.name) in ["BrassFlagBase", "FlagPole", "FlagPoleFinial", "FlagEdge"]:
+			continue
+		var reverse := child.duplicate() as MeshInstance3D
+		reverse.name = "Reverse_" + str(child.name)
+		if str(child.name) == "48Stars":
+			reverse.scale.z *= -1.0
+		else:
+			reverse.position.z *= -1.0
+		flag.add_child(reverse)
 
 
 func _flag_style(country: String) -> Dictionary:
