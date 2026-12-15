@@ -1,4 +1,5 @@
 extends SceneTree
+## Checks the current three-party roster against the room and delegate animations.
 
 const ROOM_SCENE: PackedScene = preload("res://scenes/versailles_room_preview.tscn")
 const CLIENT_SCRIPT: Script = preload("res://scripts/game_client.gd")
@@ -14,55 +15,38 @@ func _run() -> void:
 	var room: Node3D = ROOM_SCENE.instantiate() as Node3D
 	root.add_child(room)
 	await process_frame
-
 	var seating := room.get_node_or_null("VersaillesRoom/Furniture/NegotiationSeating")
-	_expect(seating != null, "Room exposes its negotiation seating")
-	if seating == null:
-		await _finish(room, null)
-		return
-
-	var countries: PackedStringArray = seating.get("participant_countries")
-	_expect(countries.size() >= 6, "Six national flags are configured")
-	if countries.size() >= 6:
-		_expect(countries[1] == "France", "France flag matches the French seat")
-		_expect(countries[3] == "China", "China flag matches the Chinese seat")
-		_expect(countries[5] == "United Kingdom", "UK flag matches the British seat")
-
+	_expect(seating != null, "Room exposes negotiation seating")
 	var client: Node = CLIENT_SCRIPT.new()
-	client.call("_populate_delegates", room)
-	var roster := {"france": 1, "china": 3, "britain": 5}
-	for delegate_id in roster:
-		var seat_index: int = roster[delegate_id]
-		var seat_name := "Participant_%02d" % (seat_index + 1)
-		var seat := seating.get_node_or_null(seat_name) as Node3D
-		_expect(seat != null, "%s seat exists" % delegate_id)
-		if seat == null:
-			continue
-		_expect(
-			seat.get_node_or_null("Delegate_" + delegate_id) != null,
-			"%s delegate is seated in the expected place" % delegate_id
-		)
-		var chair := seat.get_node_or_null("Chair") as Node3D
-		_expect(chair != null and not chair.visible, "%s duplicate chair is hidden" % delegate_id)
+	var actors := [{"id": "britain"}, {"id": "france"}, {"id": "china"}]
+	client.call("_populate_delegates", room, {"actors": actors})
+	if seating != null:
+		var countries: PackedStringArray = seating.get("participant_countries")
+		_expect(countries == PackedStringArray(["United Kingdom", "France", "China"]), "Seat countries match roster order")
+		for index in range(actors.size()):
+			var actor_id: String = actors[index]["id"]
+			var seat := seating.get_node_or_null("Participant_%02d" % (index + 1)) as Node3D
+			_expect(seat != null, "%s seat exists" % actor_id)
+			if seat == null:
+				continue
+			_expect(seat.get_node_or_null("Delegate_" + actor_id) != null, "%s delegate occupies the expected seat" % actor_id)
+			var chair := seat.get_node_or_null("Chair") as Node3D
+			_expect(chair != null and chair.visible == (actor_id == "britain"), "%s chair visibility matches player role" % actor_id)
 
 	var players: Dictionary = client.get("_delegate_players")
-	_expect(players.size() == 3, "All three delegate animation players are registered")
+	_expect(players.size() == 3, "All three animation players are registered")
 	client.set("_active_delegate_id", "china")
 	client.call("_set_actor_talking", true)
-	for delegate_id in players:
-		var player := players[delegate_id] as AnimationPlayer
-		var expected_animation := "SeatedTalking" if delegate_id == "china" else "SeatedIdle"
-		_expect(
-			player != null and player.current_animation == expected_animation,
-			"%s uses the correct speaking animation" % delegate_id
-		)
+	for actor_id in players:
+		var player := players[actor_id] as AnimationPlayer
+		var expected := "SeatedTalking" if actor_id == "china" else "SeatedIdle"
+		_expect(player != null and player.current_animation == expected, "%s uses the expected animation" % actor_id)
+	client.call("_set_actor_talking", false)
+	for actor_id in players:
+		var player := players[actor_id] as AnimationPlayer
+		_expect(player != null and player.current_animation == "SeatedIdle", "%s returns to idle" % actor_id)
 
-	await _finish(room, client)
-
-
-func _finish(room: Node3D, client: Node) -> void:
-	if client != null:
-		client.free()
+	client.free()
 	room.queue_free()
 	await process_frame
 	if failures.is_empty():

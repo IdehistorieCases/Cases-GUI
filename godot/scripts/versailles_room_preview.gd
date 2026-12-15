@@ -1,61 +1,140 @@
 extends Node3D
-## Places the preview camera at the player's seat after the dynamic roster is built.
+## Owns the room camera. Seats can be rebuilt without freeing the camera.
 
 const DEFAULT_CAMERA_POSITION := Vector3(2.4, 2.0, 3.0)
 const DEFAULT_CAMERA_ROTATION_DEGREES := Vector3(-5.0, 38.7, 0.0)
+const OVERVIEW_FOV := 78.0
+const SPEAKER_FOV := 58.0
+const CAMERA_TRANSITION_SECONDS := 0.32
+const SEATING_PATH := "VersaillesRoom/Furniture/NegotiationSeating"
+
+var _player_seat_index := -1
+var _camera_tween: Tween
 
 
 func _ready() -> void:
-	_get_preview_camera().current = true
+	set_overview_view(true)
 
 
+## Kept for callers that rebuild the roster. A negative index uses the room view.
 func set_player_seat_index(index: int) -> void:
-	var camera := _get_preview_camera()
+	_player_seat_index = -1
+	if index >= 0:
+		var seating := get_node_or_null(SEATING_PATH)
+		var seat := _seat_at(seating, index)
+		if seat != null and seat.get_node_or_null("PlayerEye") is Marker3D:
+			_player_seat_index = index
+		else:
+			push_warning("VersaillesRoomPreview: player seat was not found.")
+	set_overview_view(true)
 
-	if index < 0:
-		if camera.get_parent() != self:
-			camera.reparent(self, false)
-		camera.transform = Transform3D.IDENTITY
-		camera.position = DEFAULT_CAMERA_POSITION
-		camera.rotation_degrees = DEFAULT_CAMERA_ROTATION_DEGREES
-		camera.current = true
-		return
 
-	var seating := get_node_or_null("VersaillesRoom/Furniture/NegotiationSeating")
-	if seating == null:
-		push_warning("VersaillesRoomPreview: negotiation seating was not found.")
-		return
-	var seat := seating.get_node_or_null("Participant_%02d" % (index + 1))
+## The seated overview keeps both other delegations in frame.
+func set_overview_view(reduced_motion: bool = false) -> void:
+	var frame := _overview_frame()
+	var fov := OVERVIEW_FOV if _player_eye() != null else 70.0
+	_move_camera(frame, fov, reduced_motion)
+
+
+## Focus on a current roster member. Missing IDs restore the overview.
+func set_speaker_view(actor_id: String, reduced_motion: bool = false) -> bool:
+	var seat := _seat_for_actor(actor_id)
 	if seat == null:
-		push_warning("VersaillesRoomPreview: player seat was not found.")
-		return
-	var eye := seat.get_node_or_null("PlayerEye") as Marker3D
-	if eye == null:
-		push_warning("VersaillesRoomPreview: player eye marker was not found.")
+		set_overview_view(reduced_motion)
+		return false
+
+	# The player has no visible model at their own seat.
+	if seat == _seat_at(get_node_or_null(SEATING_PATH), _player_seat_index):
+		set_overview_view(reduced_motion)
+		return true
+
+	var camera_origin := _overview_frame().origin
+	var room := get_node_or_null("VersaillesRoom") as Node3D
+	if room == null:
+		set_overview_view(reduced_motion)
+		return false
+	var target := room.to_global(room.to_local(seat.global_position) + Vector3.UP * 1.52)
+	if camera_origin.distance_squared_to(target) < 0.01:
+		set_overview_view(reduced_motion)
+		return false
+	var frame := Transform3D(Basis.IDENTITY, camera_origin).looking_at(target, Vector3.UP)
+	_move_camera(frame, SPEAKER_FOV, reduced_motion)
+	return true
+
+
+func _seat_at(seating: Node, index: int) -> Node3D:
+	if seating == null or index < 0:
+		return null
+	return seating.get_node_or_null("Participant_%02d" % (index + 1)) as Node3D
+
+
+func _seat_for_actor(actor_id: String) -> Node3D:
+	if actor_id.is_empty() or not actor_id.is_valid_identifier():
+		return null
+	var seating := get_node_or_null(SEATING_PATH)
+	if seating == null:
+		return null
+	for child in seating.get_children():
+		if child is Node3D and str(child.name).begins_with("Participant_"):
+			if child.get_node_or_null("Delegate_" + actor_id) != null:
+				return child as Node3D
+	return null
+
+
+func _player_eye() -> Marker3D:
+	var seat := _seat_at(get_node_or_null(SEATING_PATH), _player_seat_index)
+	if seat == null:
+		return null
+	return seat.get_node_or_null("PlayerEye") as Marker3D
+
+
+func _overview_frame() -> Transform3D:
+	var eye := _player_eye()
+	var room := get_node_or_null("VersaillesRoom") as Node3D
+	if eye != null and room != null:
+		var target := room.to_global(Vector3(0.0, 1.26, 0.0))
+		return Transform3D(Basis.IDENTITY, eye.global_position).looking_at(target, Vector3.UP)
+	var local_frame := Transform3D(
+		Basis.from_euler(DEFAULT_CAMERA_ROTATION_DEGREES * (PI / 180.0)),
+		DEFAULT_CAMERA_POSITION
+	)
+	return global_transform * local_frame
+
+
+func _move_camera(frame: Transform3D, fov: float, reduced_motion: bool) -> void:
+	if _camera_tween != null:
+		_camera_tween.kill()
+		_camera_tween = null
+	var camera := _get_preview_camera()
+	camera.current = true
+	if reduced_motion or not is_inside_tree():
+		camera.global_transform = frame
+		camera.fov = fov
 		return
 
-	if camera.get_parent() != eye:
-		camera.reparent(eye, false)
-	camera.transform = Transform3D.IDENTITY
-	camera.fov = 78.0
-	camera.current = true
-	var room := get_node_or_null("VersaillesRoom") as Node3D
-	if room != null:
-		camera.look_at(room.to_global(Vector3(0.0, 1.26, 0.0)), Vector3.UP)
+	var start_frame := camera.global_transform
+	var start_fov := camera.fov
+	if start_frame.is_equal_approx(frame) and is_equal_approx(start_fov, fov):
+		return
+	_camera_tween = create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_camera_tween.tween_method(
+		_apply_camera_frame.bind(start_frame, frame, start_fov, fov),
+		0.0, 1.0, CAMERA_TRANSITION_SECONDS
+	)
+
+
+func _apply_camera_frame(weight: float, start: Transform3D, finish: Transform3D, start_fov: float, finish_fov: float) -> void:
+	var camera := _get_preview_camera()
+	camera.global_transform = start.interpolate_with(finish, weight)
+	camera.fov = lerpf(start_fov, finish_fov, weight)
 
 
 func _get_preview_camera() -> Camera3D:
 	var camera := get_node_or_null("Camera3D") as Camera3D
 	if camera == null:
-		# The seated view reparents this node under PlayerEye. Find it there on
-		# subsequent roster rebuilds instead of treating it as a missing camera.
-		camera = find_child("Camera3D", true, false) as Camera3D
-	if camera == null:
-		# Keep the room visible if a scene edit or stale resource removes the camera.
 		camera = Camera3D.new()
 		camera.name = "Camera3D"
+		camera.near = 0.08
 		add_child(camera)
-		camera.position = DEFAULT_CAMERA_POSITION
-		camera.rotation_degrees = DEFAULT_CAMERA_ROTATION_DEGREES
 		push_warning("VersaillesRoomPreview: Camera3D was missing; created a preview camera.")
 	return camera
