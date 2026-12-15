@@ -72,6 +72,7 @@ func _run() -> void:
 	_expect(refreshed and record["pending_turn"]["client_turn_id"] == "unconfirmed-id", "Refresh preserves unconfirmed submissions")
 	await client._resume_pending_turn(record, {})
 	_expect(record.get("pending_needs_review", false), "Advanced server turn requires explicit review")
+	client._release_pending_draft()
 
 	client._confirm_new_session()
 	var dialogs: Array = client.get_children().filter(func(node: Node) -> bool: return node is ConfirmationDialog)

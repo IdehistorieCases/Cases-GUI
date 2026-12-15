@@ -31,7 +31,7 @@ func _run() -> void:
 	var eye := seating.get_node("Participant_01/PlayerEye") as Marker3D
 	_expect(camera.global_position.is_equal_approx(eye.global_position), "Overview uses the player eye")
 	_expect(camera.get_parent() == room, "Camera remains owned by the room")
-	_expect(is_equal_approx(camera.fov, 78.0), "Overview uses a wide seated field of view")
+	_expect(is_equal_approx(camera.fov, 72.0), "Overview uses a wide seated field of view")
 
 	var valid: bool = room.call("set_speaker_view", "china", true)
 	var china := seating.get_node("Participant_03") as Node3D
@@ -43,16 +43,16 @@ func _run() -> void:
 	_expect(camera.get_parent() == room, "Speaker view keeps the camera under the room")
 
 	valid = room.call("set_speaker_view", "missing", true)
-	_expect(not valid and is_equal_approx(camera.fov, 78.0), "Unknown speaker restores overview")
+	_expect(not valid and is_equal_approx(camera.fov, 72.0), "Unknown speaker restores overview")
 	valid = room.call("set_speaker_view", "../china", true)
 	_expect(not valid, "Invalid actor IDs cannot resolve arbitrary nodes")
 	valid = room.call("set_speaker_view", "britain", true)
-	_expect(valid and is_equal_approx(camera.fov, 78.0), "Player speaker uses overview")
+	_expect(valid and is_equal_approx(camera.fov, 72.0), "Player speaker uses overview")
 
 	room.call("set_speaker_view", "france", false)
 	room.call("set_overview_view", true)
 	await create_timer(0.45).timeout
-	_expect(is_equal_approx(camera.fov, 78.0), "A reduced-motion change cancels an active transition")
+	_expect(is_equal_approx(camera.fov, 72.0), "A reduced-motion change cancels an active transition")
 	room.call("set_speaker_view", "china", false)
 	await create_timer(0.45).timeout
 	_expect(is_equal_approx(camera.fov, 58.0), "Normal motion reaches the speaker view")
