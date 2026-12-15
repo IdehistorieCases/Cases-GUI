@@ -71,7 +71,7 @@ var _retry_turn_button: Button
 var _complete_button: Button
 var _retry_reflection_button: Button
 var _send_button: Button
-var _composer_row: HBoxContainer
+var _composer_row: BoxContainer
 var _results_panel: PanelContainer
 var _results_status_label: Label
 var _results_scroll: ScrollContainer
@@ -309,7 +309,9 @@ func _apply_layout() -> void:
 
 	# Keep the delegates visible above the reading surface. The briefing is
 	# available from the same navigation on every screen size.
-	var top := maxf(header_height + 22.0, viewport_size.y * (0.50 if viewport_size.y < 700.0 else 0.53))
+	var top := maxf(header_height + 22.0, viewport_size.y * 0.43)
+	if _opening.is_empty() and not _operation_in_progress and not _compact_points:
+		top = maxf(top, viewport_size.y - 220.0 * _font_scale)
 	if _reading_focus or _font_scale > 1.15:
 		top = header_height + 22.0
 	_hud_sidebar.anchor_left = 0.0
@@ -339,7 +341,8 @@ func _apply_layout() -> void:
 	_room_button.text = "Vis samtale" if _room_only else "Vis rum"
 	_speaker_button.visible = not _room_only and viewport_size.x >= 850.0
 	_speaker_button.text = "Oversigt" if _speaker_view else "Vis taler"
-	_composer.custom_minimum_size = Vector2(0, 86.0 * _font_scale)
+	_composer_row.vertical = viewport_size.x < 700.0
+	_composer.custom_minimum_size = Vector2(0, 60.0 * _font_scale)
 	_send_button.custom_minimum_size = Vector2(110.0 * _font_scale, 38.0 * _font_scale)
 	_complete_button.custom_minimum_size = Vector2(110.0 * _font_scale, 38.0 * _font_scale)
 
@@ -644,6 +647,7 @@ func _build_conversation() -> PanelContainer:
 	_review_button.pressed.connect(_review_pending_turn)
 	column.add_child(_review_button)
 	_starter_toggle = _make_button("Skrivehjælp", false)
+	_starter_toggle.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_starter_toggle.toggle_mode = true
 	_starter_toggle.toggled.connect(_toggle_starters)
 	column.add_child(_starter_toggle)
@@ -671,13 +675,13 @@ func _build_conversation() -> PanelContainer:
 	insert_button.pressed.connect(_insert_starter)
 	_starter_panel.add_child(insert_button)
 
-	_composer_row = HBoxContainer.new()
+	_composer_row = BoxContainer.new()
 	_composer_row.name = "ComposerRow"
 	_composer_row.add_theme_constant_override("separation", 10)
 	column.add_child(_composer_row)
 	_composer = TextEdit.new()
 	_composer.name = "ProposalComposer"
-	_composer.custom_minimum_size = Vector2(0, 86)
+	_composer.custom_minimum_size = Vector2(0, 60)
 	_composer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_composer.placeholder_text = "Skriv dit indlæg …"
 	_composer.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
@@ -691,7 +695,7 @@ func _build_conversation() -> PanelContainer:
 	_composer.add_theme_stylebox_override("focus", edit_focus)
 	_composer.text_changed.connect(_save_draft)
 	_composer_row.add_child(_composer)
-	var actions := VBoxContainer.new()
+	var actions := HBoxContainer.new()
 	actions.add_theme_constant_override("separation", 6)
 	_composer_row.add_child(actions)
 	_send_button = _make_button("Send forslag", true)
@@ -2097,7 +2101,14 @@ func _render_transcript() -> void:
 		var reply := _reflection_text(turn.get("reply"))
 		if not player_text.is_empty():
 			_add_message("DIG", player_text, "player")
+		var details := VBoxContainer.new()
+		details.add_theme_constant_override("separation", 6)
 		var dialogue: Variant = turn.get("dialogue", [])
+		if not reply.is_empty():
+			if dialogue is Array and not dialogue.is_empty():
+				_add_message("Fortæller", reply, "system", details)
+			else:
+				_add_message("FORTÆLLER · SIMULERET", reply, "response")
 		if dialogue is Array:
 			for line in dialogue:
 				if not (line is Dictionary):
@@ -2112,10 +2123,6 @@ func _render_transcript() -> void:
 						dialogue_text,
 						"response"
 					)
-		if not reply.is_empty():
-			_add_message("FORTÆLLER · SIMULERET", reply, "response")
-		var details := VBoxContainer.new()
-		details.add_theme_constant_override("separation", 6)
 		var outcome := _reflection_text(turn.get("outcome_summary"))
 		if not outcome.is_empty():
 			_add_message("Udvikling", outcome, "system", details)
@@ -2208,6 +2215,7 @@ func _render_transcript() -> void:
 	_update_camera()
 	_render_results()
 	_update_controls()
+	_apply_layout()
 	if is_inside_tree():
 		call_deferred("_scroll_transcript_to_end")
 
