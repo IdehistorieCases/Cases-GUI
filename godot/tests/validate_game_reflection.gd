@@ -176,7 +176,9 @@ func _run() -> void:
 				"status": "ready",
 				"summary": "En kvalitativ refleksion.",
 				"player_choices": [],
-				"simulated_consequences": [],
+				"simulated_consequences": [
+					{"turn_number": 1, "details": {"consequence": "Kontrollen blev foreslået."}}
+				],
 				"objectives": [],
 				"evidence_status": "evidence_unavailable",
 				"historical_evidence_ids": [],
@@ -213,6 +215,10 @@ func _run() -> void:
 	_expect(
 		completed_reflection_labels.has("En kvalitativ refleksion."),
 		"A ready reflection still displays its summary"
+	)
+	_expect(
+		completed_reflection_labels.has("Tur 1 · Kontrollen blev foreslået."),
+		"Negotiation consequences from reflection schema v2 are displayed"
 	)
 
 	record["reflection"] = {}

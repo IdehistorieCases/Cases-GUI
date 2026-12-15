@@ -61,6 +61,7 @@ var _briefing_goal_label: Label
 var _session_id_label: Label
 var _issue_board_container: VBoxContainer
 var _transcript_column: VBoxContainer
+var _transcript_scroll: ScrollContainer
 var _next_prompt_label: Label
 var _composer: TextEdit
 var _connect_button: Button
@@ -312,7 +313,7 @@ func _apply_layout() -> void:
 	var top := maxf(header_height + 22.0, viewport_size.y * 0.43)
 	if _opening.is_empty() and not _operation_in_progress and not _compact_points:
 		top = maxf(top, viewport_size.y - 280.0 * _font_scale)
-	if _reading_focus or _font_scale > 1.15:
+	if _reading_focus or _font_scale > 1.15 or _session_completed:
 		top = header_height + 22.0
 	_hud_sidebar.anchor_left = 0.0
 	_hud_sidebar.anchor_right = 1.0
@@ -625,6 +626,7 @@ func _build_conversation() -> PanelContainer:
 
 	var scroll := ScrollContainer.new()
 	scroll.name = "TranscriptScroll"
+	_transcript_scroll = scroll
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -711,6 +713,7 @@ func _build_conversation() -> PanelContainer:
 	_results_panel = _make_panel(COLOR_PAPER, COLOR_RULE)
 	_results_panel.name = "ResultsReflectionPanel"
 	_results_panel.custom_minimum_size = Vector2(0, 184)
+	_results_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_results_panel.visible = false
 	column.add_child(_results_panel)
 	var results_column := VBoxContainer.new()
@@ -2212,6 +2215,10 @@ func _render_transcript() -> void:
 	_update_session_label()
 	if _composer_row != null:
 		_composer_row.visible = not _session_completed
+	if _transcript_scroll != null:
+		_transcript_scroll.visible = not _session_completed
+	if _next_prompt_label != null:
+		_next_prompt_label.visible = not _session_completed
 	_update_camera()
 	_render_results()
 	_update_controls()
@@ -2291,21 +2298,6 @@ func _render_results() -> void:
 		"FORLØBETS AFSLUTNING",
 		"%s Registrerede ture: %d." % [completion_line, turn_count]
 	)
-	if not _turns.is_empty():
-		var final_turn: Variant = _turns[_turns.size() - 1]
-		if final_turn is Dictionary:
-			var final_reply := _reflection_text(final_turn.get("reply"))
-			var final_summary := _reflection_text(final_turn.get("outcome_summary"))
-			var ending_lines := PackedStringArray()
-			if not final_reply.is_empty():
-				ending_lines.append(final_reply)
-			if not final_summary.is_empty():
-				ending_lines.append(final_summary)
-			if not ending_lines.is_empty():
-				_add_result_section(
-					"SIDSTE SVAR",
-					"\n\n".join(ending_lines)
-				)
 	if not _reflection_error.is_empty():
 		var error_text := _reflection_error
 		if _reflection_retry_pending:
@@ -2352,12 +2344,14 @@ func _render_results() -> void:
 			if not (details is Dictionary):
 				continue
 			var detail := ""
-			for detail_key in ["summary", "resolution", "reason"]:
+			for detail_key in ["consequence", "remaining_disagreement", "summary", "resolution", "reason"]:
 				detail = _reflection_text(details.get(detail_key))
 				if not detail.is_empty():
 					break
 			if not detail.is_empty():
-				consequence_lines.append("Tur %d · %s" % [int(consequence.get("turn_number", 0)), detail])
+				var line := "Tur %d · %s" % [int(consequence.get("turn_number", 0)), detail]
+				if not consequence_lines.has(line):
+					consequence_lines.append(line)
 		if not consequence_lines.is_empty():
 			_add_result_section("SIMULEREDE FØLGER", "\n".join(consequence_lines))
 
