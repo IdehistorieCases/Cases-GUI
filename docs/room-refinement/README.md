@@ -65,7 +65,8 @@ in `D:/projects/CASES-room-review-20261215` on Marcus’ computer.
 
 Run the Godot scripts with `godot --headless --path godot --script
 res://tests/<name>.gd`. The checks cover room cameras, integration, seating,
-all four character rigs, fitted surface colors and wrist heights. The Blender
+dialogue-driven camera follow, all four character rigs, fitted surface colors
+and wrist heights. The Blender
 neck contract and clean GLB reimport checks take the artifact path after `--`.
 
 The following checks passed on the saved assets with Godot 4.7.2 and Blender
@@ -74,6 +75,7 @@ The following checks passed on the saved assets with Godot 4.7.2 and Blender
 | Check | Result |
 | --- | --- |
 | `validate_room_camera.gd` | Pass |
+| `validate_dialogue_camera_follow.gd` | Pass. French and Chinese dialogue turns the camera from the player eye, while player dialogue restores the overview |
 | `validate_room_integration.gd` | Pass |
 | `validate_negotiation_stage.gd` | Pass, including the expected warning for an unsupported test country |
 | `validate_suit.gd` | Pass for all four assets |

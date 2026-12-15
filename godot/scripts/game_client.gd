@@ -1334,6 +1334,8 @@ func _start_new_session() -> void:
 	_opening = {}
 	_turns = []
 	_composer.text = ""
+	_speaker_view = false
+	_active_delegate_id = "france"
 	_save_store()
 	_update_issue_board()
 	_render_transcript()
@@ -1390,6 +1392,8 @@ func _resume_selected_session() -> void:
 		_turns = []
 		_session_completed = false
 		_composer.text = ""
+		_speaker_view = false
+		_active_delegate_id = "france"
 		_save_store()
 		_update_issue_board()
 		_render_transcript()
@@ -2266,8 +2270,7 @@ func _render_transcript() -> void:
 				if not (line is Dictionary):
 					continue
 				var actor_id := str(line.get("actor_id", "")).strip_edges()
-				if _delegate_players.has(actor_id):
-					_active_delegate_id = actor_id
+				_track_dialogue_speaker(actor_id)
 				var dialogue_text := _reflection_text(line.get("text"))
 				if not actor_id.is_empty() and not dialogue_text.is_empty():
 					_add_message(
@@ -2375,6 +2378,16 @@ func _render_transcript() -> void:
 	_apply_layout()
 	if is_inside_tree():
 		call_deferred("_scroll_transcript_to_end")
+
+
+func _track_dialogue_speaker(actor_id: String) -> void:
+	if actor_id == str(_player_role.get("actor_id", "britain")):
+		# The player speaks from their own seat, so restore the eye-level overview.
+		_active_delegate_id = actor_id
+		_speaker_view = false
+	elif _delegate_players.has(actor_id):
+		_active_delegate_id = actor_id
+		_speaker_view = true
 
 
 func _add_collapsible_notes(title: String, content: VBoxContainer) -> void:

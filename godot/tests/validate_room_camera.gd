@@ -38,9 +38,17 @@ func _run() -> void:
 	var target := china.global_position + Vector3.UP * 1.00
 	var direction := -camera.global_basis.z.normalized()
 	_expect(valid, "A current speaker is resolved")
+	_expect(camera.global_position.is_equal_approx(eye.global_position), "China speaker focus stays at the player eye")
 	_expect(direction.dot(camera.global_position.direction_to(target)) > 0.999, "Speaker view faces the speaker")
 	_expect(is_equal_approx(camera.fov, 44.0), "Reduced motion applies the speaker field of view immediately")
 	_expect(camera.get_parent() == room, "Speaker view keeps the camera under the room")
+	valid = room.call("set_speaker_view", "france", true)
+	var france := seating.get_node("Participant_02") as Node3D
+	target = france.global_position + Vector3.UP * 1.00
+	direction = -camera.global_basis.z.normalized()
+	_expect(valid, "The French speaker is resolved")
+	_expect(camera.global_position.is_equal_approx(eye.global_position), "French speaker focus stays at the player eye")
+	_expect(direction.dot(camera.global_position.direction_to(target)) > 0.999, "French speaker view faces France")
 
 	valid = room.call("set_speaker_view", "missing", true)
 	_expect(not valid and is_equal_approx(camera.fov, 72.0), "Unknown speaker restores overview")
