@@ -99,8 +99,7 @@ func _rebuild_participants() -> void:
 func _country_for(index: int) -> String:
 	if index < participant_countries.size():
 		var country := participant_countries[index].strip_edges()
-		if not country.is_empty():
-			return country
+		return country
 	return DEFAULT_COUNTRIES[index % DEFAULT_COUNTRIES.size()]
 
 
@@ -142,6 +141,9 @@ func _add_treaty_paper(participant: Node3D) -> void:
 
 
 func _add_table_flag(participant: Node3D, country: String) -> void:
+	var style := _flag_style(country)
+	if style.is_empty():
+		return
 	var flag := Node3D.new()
 	flag.name = "TableFlag_%s" % _safe_node_name(country)
 	flag.position = Vector3(0.0, TABLE_SURFACE_Y, chair_radius - FLAG_CENTER_RADIUS)
@@ -181,7 +183,6 @@ func _add_table_flag(participant: Node3D, country: String) -> void:
 		Vector3(FLAG_WIDTH * 0.5, FLAG_CLOTH_CENTER_Y, 0.0),
 		Color8(47, 37, 27)
 	)
-	var style := _flag_style(country)
 	match style.get("kind", "stripes"):
 		"union_jack":
 			_add_union_jack(flag)
@@ -242,8 +243,9 @@ func _flag_style(country: String) -> Dictionary:
 		"Greece":
 			return {"kind": "stripes", "layout": "horizontal", "colors": [Color8(13, 94, 175), Color8(255, 255, 255), Color8(13, 94, 175), Color8(255, 255, 255), Color8(13, 94, 175), Color8(255, 255, 255), Color8(13, 94, 175), Color8(255, 255, 255), Color8(13, 94, 175)]}
 		_:
-			push_warning("NegotiationSeating: unsupported flag country '%s'; using France." % country)
-			return {"kind": "stripes", "layout": "vertical", "colors": [Color8(0, 85, 164), Color8(255, 255, 255), Color8(239, 65, 53)]}
+			if not country.is_empty():
+				push_warning("NegotiationSeating: unsupported flag country '%s'." % country)
+			return {}
 
 
 func _add_striped_flag(flag: Node3D, layout: String, colors: Array) -> void:

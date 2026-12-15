@@ -3,6 +3,7 @@ extends Node
 ## First playable network path for the existing seated negotiator prototype.
 ## The backend remains authoritative for scenario state and generated dialogue.
 
+const STAGE_SCRIPT = preload("res://scripts/negotiation_stage.gd")
 const BACKEND_API_SCRIPT = preload("res://scripts/cases_backend_api.gd")
 const ROOM_SCENE: PackedScene = preload("res://scenes/versailles_room_preview.tscn")
 const BRITISH_DELEGATE: PackedScene = preload("res://assets/characters/cases_suited_negotiator.glb")
@@ -93,6 +94,8 @@ var _hud_screen: Control
 var _hud_header: PanelContainer
 var _hud_sidebar: PanelContainer
 var _hud_conversation: PanelContainer
+var _stage: Control
+var _conversation_heading: Label
 var _points_button: Button
 var _reading_button: Button
 var _room_button: Button
@@ -113,6 +116,7 @@ var _reading_focus := false
 var _speaker_view := false
 var _reduced_motion := false
 var _font_scale := 1.0
+var _display_scale := 1.0
 var _last_notice := ""
 var _last_notice_state := ""
 var _heading_font: FontVariation
@@ -137,87 +141,71 @@ func _ready() -> void:
 func _populate_delegates(room: Node3D, scenario: Dictionary) -> void:
 	var seating := room.get_node_or_null("VersaillesRoom/Furniture/NegotiationSeating")
 	if seating == null:
-		push_warning("CASES: room seating was not found; delegates will not be shown.")
+		push_warning("CASES: room seating was not found.")
 		return
-
 	var actors: Variant = scenario.get("actors", [])
 	if not actors is Array or actors.size() != 3:
-		push_warning("CASES: pinned three-party scenario must contain exactly three delegations.")
+		push_warning("CASES: this room requires three delegations.")
 		return
-
 	var country_by_actor := {
-		"britain": "United Kingdom",
-		"france": "France",
-		"china": "China",
-	}
-	var label_by_actor := {
-		"britain": "Storbritannien",
-		"france": "Frankrig",
-		"china": "Kina",
+		"britain": "United Kingdom", "france": "France", "china": "China",
+		"japan": "Japan", "italy": "Italy", "united_states": "United States",
+		"belgium": "Belgium", "poland": "Poland", "romania": "Romania",
+		"germany": "Germany", "greece": "Greece"
 	}
 	var scene_by_actor := {
-		"britain": BRITISH_DELEGATE,
-		"france": FRENCH_DELEGATE,
-		"china": CHINESE_DELEGATE,
+		"britain": BRITISH_DELEGATE, "france": FRENCH_DELEGATE, "china": CHINESE_DELEGATE
 	}
+	var player_actor := str(_player_role.get("actor_id", "britain"))
 	var countries := PackedStringArray()
-	var seen_actor_ids: Dictionary = {}
-	for actor_data in actors:
-		if not actor_data is Dictionary:
-			push_warning("CASES: scenario contains an invalid actor entry.")
+	var seen: Dictionary = {}
+	for actor in actors:
+		if not actor is Dictionary:
+			push_warning("CASES: invalid delegation entry.")
 			return
-		var actor_id := str(actor_data.get("id", ""))
-		if (
-			not country_by_actor.has(actor_id)
-			or not scene_by_actor.has(actor_id)
-			or seen_actor_ids.has(actor_id)
-		):
-			push_warning("CASES: invalid or repeated actor in pinned three-party roster: %s" % actor_id)
+		var id := str(actor.get("id", ""))
+		if not id.is_valid_identifier() or seen.has(id):
+			push_warning("CASES: invalid or repeated delegation ID.")
 			return
-		seen_actor_ids[actor_id] = true
-		countries.append(country_by_actor[actor_id])
-	if seen_actor_ids.size() != country_by_actor.size():
-		push_warning("CASES: pinned three-party roster must include Britain, France and China.")
+		seen[id] = true
+		# An unknown country must never silently receive another country's flag.
+		countries.append(str(country_by_actor.get(id, actor.get("country", ""))))
+	if not seen.has(player_actor):
+		push_warning("CASES: the player delegation is absent from the roster.")
 		return
-
-	# Detach before rebuilding seats so the camera is not freed with its old marker.
 	room.call("set_player_seat_index", -1)
-	# Rebuild seating from the same ordered actor list used for the delegate models.
 	seating.set("participant_count", 0)
 	seating.set("participant_countries", countries)
 	seating.set("participant_count", actors.size())
 	_delegate_players.clear()
 	var player_seat_index := -1
-
 	for index in range(actors.size()):
-		var actor_data: Dictionary = actors[index]
-		var actor_id := str(actor_data.get("id", ""))
-		var seat_name := "Participant_%02d" % (index + 1)
-		var seat: Node3D = seating.get_node_or_null(seat_name) as Node3D
+		var id := str(actors[index].get("id", ""))
+		var seat := seating.get_node_or_null("Participant_%02d" % (index + 1)) as Node3D
 		if seat == null:
-			push_warning("CASES: missing seat %s for %s." % [seat_name, actor_id])
+			push_warning("CASES: missing seat for %s." % id)
 			continue
-		var is_player_seat := actor_id == "britain"
+		var is_player_seat := id == player_actor
 		if is_player_seat:
 			player_seat_index = index
-		var chair := seat.get_node_or_null("Chair")
+		var chair := seat.get_node_or_null("Chair") as Node3D
 		if chair != null:
-			chair.visible = is_player_seat # The player's empty chair remains visible.
-		var delegate_scene: PackedScene = scene_by_actor[actor_id]
-		var actor: Node3D = delegate_scene.instantiate() as Node3D
+			chair.visible = is_player_seat
+		var delegate_scene: PackedScene = scene_by_actor.get(id, BRITISH_DELEGATE)
+		var actor := delegate_scene.instantiate() as Node3D
 		if actor == null:
 			continue
-		actor.name = "Delegate_" + actor_id
+		actor.name = "Delegate_" + id
 		actor.position = Vector3.ZERO
 		actor.visible = not is_player_seat
 		seat.add_child(actor)
 		var animation_player := _find_animation_player(actor)
 		if animation_player != null and animation_player.has_animation("SeatedIdle"):
 			animation_player.play("SeatedIdle")
-			_delegate_players[actor_id] = animation_player
-
+			_delegate_players[id] = animation_player
 	room.call("set_player_seat_index", player_seat_index)
 	_update_camera()
+	_refresh_stage()
 
 
 func _find_animation_player(node: Node) -> AnimationPlayer:
@@ -247,8 +235,18 @@ func _load_store() -> void:
 		_api_base_url = environment_url.trim_suffix("/")
 	else:
 		var saved_url := str(_store.get("base_url", "")).strip_edges()
-		var default_url := DEFAULT_WEB_BACKEND_URL if OS.has_feature("web") else DEFAULT_BACKEND_URL
+		var default_url := _default_backend_url()
 		_api_base_url = saved_url.trim_suffix("/") if not saved_url.is_empty() else default_url
+
+
+func _default_backend_url() -> String:
+	if not OS.has_feature("web"):
+		return DEFAULT_BACKEND_URL
+	# Web previews proxy the API at the same origin, including its port.
+	var origin := str(JavaScriptBridge.eval("window.location.origin")).strip_edges().trim_suffix("/")
+	if _is_safe_endpoint(origin):
+		return origin
+	return DEFAULT_WEB_BACKEND_URL
 
 
 func _save_store() -> void:
@@ -280,6 +278,11 @@ func _build_interface() -> void:
 	_hud_screen.add_child(_hud_header)
 	_hud_sidebar = _build_sidebar()
 	_hud_screen.add_child(_hud_sidebar)
+	_stage = STAGE_SCRIPT.new()
+	_stage.name = "NegotiationStage"
+	_stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_screen.add_child(_stage)
+	_stage.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_hud_conversation = _build_conversation()
 	_hud_screen.add_child(_hud_conversation)
 	if is_inside_tree():
@@ -299,29 +302,46 @@ func _on_hud_entered() -> void:
 func _apply_layout() -> void:
 	if not is_inside_tree() or _hud_conversation == null:
 		return
-	var viewport_size := get_viewport().get_visible_rect().size
-	var margin := 14.0
-	var header_height := maxf(64.0, 54.0 * _font_scale)
+	var view := get_viewport().get_visible_rect().size
+	# Web canvases can use the full physical size of a high-DPI display.
+	# Scale the HUD with the viewport so the same layout remains readable.
+	var next_scale := clampf(minf(view.x / 1440.0, view.y / 900.0), 1.0, 2.4)
+	if not is_equal_approx(next_scale, _display_scale):
+		_display_scale = next_scale
+		for control in _hud_screen.find_children("*", "Control", true, false):
+			if control.has_meta("base_font_size"):
+				control.add_theme_font_size_override("font_size", _scaled_size(int(control.get_meta("base_font_size"))))
+	var ui_scale := _font_scale * _display_scale
+	var margin := 14.0 * ui_scale
+	var header_height := maxf(54.0 * ui_scale, 50.0 * ui_scale)
+	var header_bottom := 10.0 + header_height
+	_hud_header.anchor_left = 0.0
 	_hud_header.anchor_right = 1.0
+	_hud_header.anchor_top = 0.0
+	_hud_header.anchor_bottom = 0.0
 	_hud_header.offset_left = margin
 	_hud_header.offset_top = 10.0
 	_hud_header.offset_right = -margin
-	_hud_header.offset_bottom = 10.0 + header_height
+	_hud_header.offset_bottom = header_bottom
 
-	# Keep the delegates visible above the reading surface. The briefing is
-	# available from the same navigation on every screen size.
-	var top := maxf(header_height + 22.0, viewport_size.y * 0.43)
-	if _opening.is_empty() and not _operation_in_progress and not _compact_points:
-		top = maxf(top, viewport_size.y - 280.0 * _font_scale)
-	if _reading_focus or _font_scale > 1.15 or _session_completed:
-		top = header_height + 22.0
+	var bottom_height := 238.0 * ui_scale
+	if _starter_panel != null and _starter_panel.visible:
+		bottom_height += 130.0 * ui_scale
+	if _opening.is_empty():
+		bottom_height = 180.0 * ui_scale
+	bottom_height = minf(bottom_height, view.y * 0.46)
+	var bottom_top := view.y - margin - bottom_height
+	var full_panel := _reading_focus or _session_completed
+	if full_panel:
+		bottom_top = header_bottom + 10.0
+
 	_hud_sidebar.anchor_left = 0.0
 	_hud_sidebar.anchor_right = 1.0
 	_hud_sidebar.anchor_top = 0.0
 	_hud_sidebar.anchor_bottom = 1.0
 	_hud_sidebar.offset_left = margin
 	_hud_sidebar.offset_right = -margin
-	_hud_sidebar.offset_top = top
+	_hud_sidebar.offset_top = header_bottom + 10.0
 	_hud_sidebar.offset_bottom = -margin
 	_hud_sidebar.visible = not _room_only and _compact_points
 	_hud_conversation.anchor_left = 0.0
@@ -330,23 +350,39 @@ func _apply_layout() -> void:
 	_hud_conversation.anchor_bottom = 1.0
 	_hud_conversation.offset_left = margin
 	_hud_conversation.offset_right = -margin
-	_hud_conversation.offset_top = top
+	_hud_conversation.offset_top = bottom_top
 	_hud_conversation.offset_bottom = -margin
 	_hud_conversation.visible = not _room_only and not _compact_points
+	_stage.visible = not _room_only and not _compact_points and not full_panel
+	_stage.call("place", view, bottom_top, header_bottom, ui_scale)
+	if _transcript_scroll != null:
+		_transcript_scroll.visible = _reading_focus and not _session_completed
+	if _conversation_heading != null:
+		_conversation_heading.text = "Forhandlingshistorik" if _reading_focus else "Dit indlæg"
 	_points_button.visible = not _room_only
-	_points_button.text = "Samtale" if _compact_points else "Spil og punkter"
+	_points_button.text = "Samtale" if _compact_points else "Forhandlingspunkter"
 	_reading_button.visible = not _room_only
-	_reading_button.text = "Normal visning" if _reading_focus else "Udvid tekst"
-	_header_status.visible = viewport_size.x >= 970.0 and _font_scale <= 1.15
-	_connect_button.visible = viewport_size.x >= 1100.0 and _font_scale <= 1.15
+	_reading_button.text = "Tilbage" if _reading_focus else "Historik"
+	_header_status.visible = view.x >= 970.0 * ui_scale and _font_scale <= 1.15
+	_connect_button.visible = view.x >= 1100.0 * ui_scale and _font_scale <= 1.15
 	_room_button.text = "Vis samtale" if _room_only else "Vis rum"
-	_speaker_button.visible = not _room_only and viewport_size.x >= 850.0
+	_speaker_button.visible = not _room_only and view.x >= 850.0 * ui_scale
 	_speaker_button.text = "Oversigt" if _speaker_view else "Vis taler"
-	_composer_row.vertical = viewport_size.x < 700.0
-	_composer.custom_minimum_size = Vector2(0, 60.0 * _font_scale)
-	_send_button.custom_minimum_size = Vector2(110.0 * _font_scale, 38.0 * _font_scale)
-	_complete_button.custom_minimum_size = Vector2(110.0 * _font_scale, 38.0 * _font_scale)
+	_composer_row.vertical = view.x < 700.0 * ui_scale
+	_composer.custom_minimum_size = Vector2(0, 60.0 * ui_scale)
+	_send_button.custom_minimum_size = Vector2(110.0 * ui_scale, 38.0 * ui_scale)
+	_complete_button.custom_minimum_size = Vector2(110.0 * ui_scale, 38.0 * ui_scale)
 
+func _refresh_stage() -> void:
+	if _stage == null:
+		return
+	var names: Dictionary = {}
+	for actor in _scenario.get("actors", []):
+		if actor is Dictionary:
+			var id := str(actor.get("id", ""))
+			names[id] = _actor_display_name(id)
+	var player_actor := str(_player_role.get("actor_id", "britain"))
+	_stage.call("refresh", _scenario, _turns, _opening, player_actor, names)
 
 func _toggle_reading() -> void:
 	_reading_focus = not _reading_focus
@@ -611,6 +647,7 @@ func _build_conversation() -> PanelContainer:
 	var heading := HBoxContainer.new()
 	column.add_child(heading)
 	var title := _make_label("Forhandlingen · simulation", 20, COLOR_TEXT, true)
+	_conversation_heading = title
 	heading.add_child(title)
 	_turn_status_label = _make_label("Klar til start", 14, COLOR_GOLD, true)
 	_turn_status_label.size_flags_horizontal = Control.SIZE_SHRINK_END
@@ -640,6 +677,8 @@ func _build_conversation() -> PanelContainer:
 
 	_next_prompt_label = _make_label("Du kan genoptage dit seneste spil eller starte en ny forhandling.", 16, COLOR_MUTED)
 	_next_prompt_label.name = "PromptHint"
+	_next_prompt_label.max_lines_visible = 2
+	_next_prompt_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	column.add_child(_next_prompt_label)
 	_session_action_button = _make_button("Start forhandling", true)
 	_session_action_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
@@ -743,7 +782,7 @@ func _build_conversation() -> PanelContainer:
 
 
 func _scaled_size(base: int) -> int:
-	return roundi(float(base) * _font_scale)
+	return roundi(float(base) * _font_scale * _display_scale)
 
 
 func _set_font_scale(index: int) -> void:
@@ -765,6 +804,7 @@ func _set_reduced_motion(enabled: bool) -> void:
 
 func _toggle_starters(enabled: bool) -> void:
 	_starter_panel.visible = enabled
+	_apply_layout.call_deferred()
 	if enabled:
 		_update_starter_issues()
 
@@ -2055,7 +2095,7 @@ func _actor_display_name(actor_id: String) -> String:
 		return names[actor_id]
 	for actor in _scenario.get("actors", []):
 		if actor is Dictionary and str(actor.get("id", "")) == actor_id:
-			return str(actor.get("name", actor_id))
+			return str(actor.get("name", actor_id.replace("_", " ").capitalize()))
 	for role in _scenario.get("roles", []):
 		if role is Dictionary and str(role.get("actor_id", "")) == actor_id:
 			return str(role.get("title", actor_id))
@@ -2220,6 +2260,7 @@ func _render_transcript() -> void:
 		_transcript_scroll.visible = not _session_completed
 	if _next_prompt_label != null:
 		_next_prompt_label.visible = not _session_completed
+	_refresh_stage()
 	_update_camera()
 	_render_results()
 	_update_controls()
