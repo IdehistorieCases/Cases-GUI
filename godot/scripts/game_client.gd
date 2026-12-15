@@ -2364,7 +2364,9 @@ func _render_results() -> void:
 				continue
 			var objective_name := _reflection_text(objective.get("title"))
 			if objective_name.is_empty():
-				objective_name = _reflection_text(objective.get("id"))
+				objective_name = _reflection_text(objective.get("description"))
+			if objective_name.is_empty():
+				objective_name = _reflection_text(objective.get("id")).replace("_", " ").capitalize()
 			if objective_name.is_empty():
 				objective_name = "Læringsmål"
 			var feedback := _reflection_text(objective.get("reflection"))

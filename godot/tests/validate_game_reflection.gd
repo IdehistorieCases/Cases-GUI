@@ -179,7 +179,9 @@ func _run() -> void:
 				"simulated_consequences": [
 					{"turn_number": 1, "details": {"consequence": "Kontrollen blev foreslået."}}
 				],
-				"objectives": [],
+				"objectives": [
+					{"id": "weigh_security", "description": "Afvej sikkerhed og retfærdighed.", "reflection": "Du beskrev en afvejning."}
+				],
 				"evidence_status": "evidence_unavailable",
 				"historical_evidence_ids": [],
 				"historical_abstention": null,
@@ -219,6 +221,10 @@ func _run() -> void:
 	_expect(
 		completed_reflection_labels.has("Tur 1 · Kontrollen blev foreslået."),
 		"Negotiation consequences from reflection schema v2 are displayed"
+	)
+	_expect(
+		"Afvej sikkerhed og retfærdighed." in "\n".join(completed_reflection_labels),
+		"Learning objectives show their description instead of a raw identifier"
 	)
 
 	record["reflection"] = {}
