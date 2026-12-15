@@ -3,6 +3,7 @@ extends Node
 ## First playable network path for the existing seated negotiator prototype.
 ## The backend remains authoritative for scenario state and generated dialogue.
 
+const MAIN_MENU_SCRIPT = preload("res://scripts/main_menu.gd")
 const STAGE_SCRIPT = preload("res://scripts/negotiation_stage.gd")
 const BACKEND_API_SCRIPT = preload("res://scripts/cases_backend_api.gd")
 const ROOM_SCENE: PackedScene = preload("res://scenes/versailles_room_preview.tscn")
@@ -90,6 +91,8 @@ var _reflection_error := ""
 var _reflection_result: Dictionary = {}
 var _delegate_players: Dictionary = {}
 var _active_delegate_id := "france"
+var _game_canvas: CanvasLayer
+var _main_menu: Control
 var _hud_screen: Control
 var _hud_header: PanelContainer
 var _hud_sidebar: PanelContainer
@@ -134,8 +137,92 @@ func _ready() -> void:
 
 	_load_store()
 	_build_interface()
+	_build_main_menu()
 	_api.call("set_base_url", _api_base_url)
 	_connect_backend()
+
+
+func _build_main_menu() -> void:
+	var layer := CanvasLayer.new()
+	layer.name = "MenuInterface"
+	layer.layer = 20
+	add_child(layer)
+	_main_menu = MAIN_MENU_SCRIPT.new()
+	layer.add_child(_main_menu)
+	_main_menu.connect("start_requested", _request_menu_start)
+	_main_menu.connect("continue_requested", _continue_from_menu)
+	_main_menu.connect("settings_requested", _open_menu_settings)
+	_main_menu.connect("reconnect_requested", _connect_backend)
+	_main_menu.connect("return_requested", _enter_game_view)
+	_game_canvas.visible = false
+	_refresh_main_menu()
+	_main_menu.call("show_home")
+
+
+func _refresh_main_menu() -> void:
+	if _main_menu == null:
+		return
+	var record := _current_record()
+	var can_start := _backend_ready and _scenario_available and _narrator_ready
+	if not record.is_empty() and str(record.get("session_id", "")).is_empty():
+		can_start = false
+	var connection := "Forbundet · Fortælleren er klar" if can_start else "Forbinder til scenariet"
+	if _last_notice_state == "error":
+		connection = _last_notice
+	elif _operation_in_progress:
+		connection = _last_notice
+	_main_menu.call("configure", _scenario, _player_role, not record.is_empty(),
+		can_start, not _opening.is_empty(), _operation_in_progress, connection,
+		_font_scale * _display_scale, _backend_ready)
+
+
+func _show_main_menu() -> void:
+	if _main_menu == null or _operation_in_progress:
+		return
+	_game_canvas.visible = false
+	_refresh_main_menu()
+	_main_menu.call("show_home")
+
+
+func _enter_game_view() -> void:
+	_main_menu.hide()
+	_game_canvas.visible = true
+	_apply_layout()
+
+
+func _request_menu_start() -> void:
+	if _operation_in_progress or not _backend_ready or not _scenario_available or not _narrator_ready:
+		return
+	if not _current_record().is_empty() and not _session_completed:
+		_confirm_action("Start en ny forhandling?",
+			"Den nuværende forhandling og dens kladde bliver gemt lokalt.",
+			"Start ny", _launch_menu_game)
+	else:
+		_launch_menu_game()
+
+
+func _launch_menu_game() -> void:
+	_enter_game_view()
+	_start_new_session()
+
+
+func _continue_from_menu() -> void:
+	if _operation_in_progress or not _backend_ready or _current_record().is_empty():
+		return
+	_enter_game_view()
+	_resume_saved_session()
+
+
+func _open_menu_settings() -> void:
+	_compact_points = true
+	_room_only = false
+	_reading_focus = false
+	_enter_game_view()
+	_connection_details.visible = true
+	_connection_toggle_button.text = "Skjul forbindelse"
+	var scroll := _hud_sidebar.find_child("BriefingScroll", true, false) as ScrollContainer
+	if scroll != null:
+		scroll.ensure_control_visible.call_deferred(_connection_details)
 
 
 func _populate_delegates(room: Node3D, scenario: Dictionary) -> void:
@@ -263,6 +350,7 @@ func _save_store() -> void:
 
 func _build_interface() -> void:
 	var canvas := CanvasLayer.new()
+	_game_canvas = canvas
 	canvas.name = "GameInterface"
 	canvas.layer = 10
 	add_child(canvas)
@@ -312,6 +400,7 @@ func _apply_layout() -> void:
 			if control.has_meta("base_font_size"):
 				control.add_theme_font_size_override("font_size", _scaled_size(int(control.get_meta("base_font_size"))))
 	var ui_scale := _font_scale * _display_scale
+	_refresh_main_menu()
 	var margin := 14.0 * ui_scale
 	var header_height := maxf(54.0 * ui_scale, 50.0 * ui_scale)
 	var header_bottom := 10.0 + header_height
@@ -436,6 +525,9 @@ func _build_header() -> PanelContainer:
 	brand.autowrap_mode = TextServer.AUTOWRAP_OFF
 	brand.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	row.add_child(brand)
+	var menu_button := _make_button("Menu", false)
+	menu_button.pressed.connect(_show_main_menu)
+	row.add_child(menu_button)
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(spacer)
@@ -2624,6 +2716,7 @@ func _update_session_label() -> void:
 
 
 func _update_controls() -> void:
+	_refresh_main_menu()
 	if _connect_button == null:
 		return
 	_connect_button.disabled = _operation_in_progress
@@ -2713,6 +2806,7 @@ func _toggle_connection_details() -> void:
 func _set_status(message: String, state: String) -> void:
 	_last_notice = message
 	_last_notice_state = state
+	_refresh_main_menu()
 	if _notice_label != null:
 		_notice_label.text = message
 		_notice_label.visible = state in ["error", "working"]
