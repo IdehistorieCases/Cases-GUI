@@ -5,6 +5,13 @@ extends Node3D
 const LANDSCAPE_FRAME_SCENE: PackedScene = preload(
 	"res://assets/versailles/optimized/polyhaven/fancy_picture_frame_01/fancy_picture_frame_01_2k.gltf"
 )
+const ROOM_ARCHITECTURE := preload("res://scripts/room_architecture.gd")
+const PAINTINGS := [
+	preload("res://assets/versailles/refined/painting_0.png"),
+	preload("res://assets/versailles/refined/painting_1.png"),
+	preload("res://assets/versailles/refined/painting_2.png"),
+	preload("res://assets/versailles/refined/painting_3.png"),
+]
 const DECOR_ROOT_NAME := "Generated_RoomDecor"
 const FLOOR_TOP := 0.065
 const RUG_TOP := 0.078
@@ -31,6 +38,10 @@ func _rebuild_decor() -> void:
 	var decor := Node3D.new()
 	decor.name = DECOR_ROOT_NAME
 	add_child(decor)
+	var architecture := ROOM_ARCHITECTURE.new()
+	architecture.name = "RoomArchitecture"
+	decor.add_child(architecture)
+	architecture.build(get_parent() as Node3D)
 	_add_rug(decor)
 	_add_gallery(decor)
 	_add_wall_sconces(decor)
@@ -115,7 +126,7 @@ func _add_gallery(parent: Node3D) -> void:
 				push_error("RoomDecorations: the landscape-frame root must be a Node3D")
 				continue
 			frame.name = "LandscapeFrame_%02d_%02d" % [side_index + 1, frame_index + 1]
-			frame.position = Vector3(side * WALL_PLANE, 2.76, along_wall)
+			frame.position = Vector3(side * 3.88, 2.76, along_wall)
 			frame.rotation.y = yaw
 			frame.scale = Vector3(1.72, 1.72, 1.72)
 			parent.add_child(frame)
@@ -131,68 +142,11 @@ func _apply_landscape_material(node: Node, material: StandardMaterial3D) -> void
 
 
 func _landscape_material(variant: int) -> StandardMaterial3D:
-	var image_width := 192
-	var image_height := 288
-	var image := Image.create(image_width, image_height, false, Image.FORMAT_RGBA8)
-	var palettes := [
-		[Color8(113, 137, 148), Color8(215, 184, 137), Color8(88, 104, 82), Color8(44, 65, 53)],
-		[Color8(121, 142, 149), Color8(227, 190, 145), Color8(112, 113, 77), Color8(52, 75, 54)],
-		[Color8(106, 128, 144), Color8(207, 176, 135), Color8(83, 101, 89), Color8(35, 57, 55)],
-		[Color8(137, 139, 135), Color8(223, 187, 137), Color8(105, 105, 73), Color8(50, 65, 49)]
-	]
-	var palette: Array = palettes[variant % palettes.size()]
-	var sky_top: Color = palette[0]
-	var sky_bottom: Color = palette[1]
-	var distant_land: Color = palette[2]
-	var foreground: Color = palette[3]
-	var phase := float(variant) * 1.73
-
-	for y in range(image_height):
-		var v := float(y) / float(image_height - 1)
-		for x in range(image_width):
-			var u := float(x) / float(image_width - 1)
-			var ridge := 0.40 + 0.035 * sin(u * TAU * 1.7 + phase) + 0.024 * sin(u * TAU * 4.1 + phase * 0.7)
-			var hill := 0.55 + 0.045 * sin(u * TAU * 1.15 + phase * 0.8) + 0.022 * sin(u * TAU * 3.7 + phase)
-			var field := 0.74 + 0.035 * sin(u * TAU * 1.35 + phase * 1.1)
-			var color := sky_top.lerp(sky_bottom, clampf(v / 0.54, 0.0, 1.0))
-			if v >= ridge and v < hill:
-				color = distant_land.lightened(0.12)
-			elif v >= hill and v < field:
-				color = distant_land.lerp(foreground.lightened(0.14), 0.45)
-			elif v >= field:
-				color = foreground
-
-			var tree_a := absf(u - 0.14)
-			var tree_b := absf(u - 0.86)
-			if (tree_a < 0.11 and v > 0.43 + tree_a * 0.8 and v < 0.70) or (tree_b < 0.10 and v > 0.45 + tree_b * 0.7 and v < 0.72):
-				color = foreground.darkened(0.12)
-			if ((tree_a < 0.018 and v > 0.55 and v < 0.77) or (tree_b < 0.016 and v > 0.56 and v < 0.78)):
-				color = Color8(75, 55, 42)
-
-			var house_center := 0.40 if variant % 2 == 0 else 0.61
-			var house_dx := absf(u - house_center)
-			if house_dx < 0.105 and v > 0.56 and v < 0.75:
-				color = Color8(150, 105, 67)
-			var roof_limit := 0.50 + house_dx * 0.75
-			if house_dx < 0.12 and v > roof_limit and v < 0.60:
-				color = Color8(76, 61, 49)
-			if house_dx < 0.018 and v > 0.62 and v < 0.73:
-				color = Color8(221, 189, 130)
-
-			var river_center := 0.75 + 0.05 * sin(u * TAU * 1.2 + phase)
-			if v > river_center - 0.018 and v < river_center + 0.018:
-				color = Color8(104, 128, 129)
-			var grain := sin(float(x) * 0.47 + float(y) * 0.31 + phase * 12.0) * 0.018
-			color = Color(clampf(color.r + grain, 0.0, 1.0), clampf(color.g + grain, 0.0, 1.0), clampf(color.b + grain, 0.0, 1.0), 1.0)
-			image.set_pixel(x, y, color)
-
 	var material := StandardMaterial3D.new()
-	material.albedo_texture = ImageTexture.create_from_image(image)
-	material.roughness = 0.95
+	material.albedo_texture = PAINTINGS[variant % PAINTINGS.size()]
+	material.roughness = 0.96
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	return material
-
 
 func _add_wall_sconces(parent: Node3D) -> void:
 	for side in [-1.0, 1.0]:
@@ -230,14 +184,15 @@ func _add_wall_sconce(parent: Node3D, node_name: String, position: Vector3, wall
 
 
 func _add_palms(parent: Node3D) -> void:
-	_add_palm(parent, "RearWestKentiaPalm", Vector3(-3.2, FLOOR_TOP, -3.22), 0)
-	_add_palm(parent, "RearEastKentiaPalm", Vector3(3.2, FLOOR_TOP, -3.22), 1)
+	_add_palm(parent, "RearWestKentiaPalm", Vector3(-3.55, FLOOR_TOP, -3.48), 0)
+	_add_palm(parent, "RearEastKentiaPalm", Vector3(3.55, FLOOR_TOP, -3.48), 1)
 
 
 func _add_palm(parent: Node3D, node_name: String, position: Vector3, variant: int) -> void:
 	var plant := Node3D.new()
 	plant.name = node_name
 	plant.position = position
+	plant.scale = Vector3.ONE * 0.72
 	parent.add_child(plant)
 
 	var pot_body := _material("palm_pot_body", Color8(38, 58, 54), 0.26, 0.14)

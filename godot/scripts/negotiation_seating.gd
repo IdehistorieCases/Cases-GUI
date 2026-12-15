@@ -147,6 +147,8 @@ func _add_table_flag(participant: Node3D, country: String) -> void:
 	var flag := Node3D.new()
 	flag.name = "TableFlag_%s" % _safe_node_name(country)
 	flag.position = Vector3(0.0, TABLE_SURFACE_Y, chair_radius - FLAG_CENTER_RADIUS)
+	if country in ["United Kingdom", "UK", "Great Britain"]:
+		flag.scale = Vector3.ONE * 0.72
 	participant.add_child(flag)
 
 	_add_cylinder(

@@ -4,7 +4,8 @@ extends Node3D
 const DEFAULT_CAMERA_POSITION := Vector3(2.4, 2.0, 3.0)
 const DEFAULT_CAMERA_ROTATION_DEGREES := Vector3(-5.0, 38.7, 0.0)
 const OVERVIEW_FOV := 72.0
-const SPEAKER_FOV := 58.0
+const SPEAKER_FOV := 44.0
+const SPEAKER_TARGET_HEIGHT := 1.00
 const CAMERA_TRANSITION_SECONDS := 0.32
 const SEATING_PATH := "VersaillesRoom/Furniture/NegotiationSeating"
 
@@ -53,7 +54,9 @@ func set_speaker_view(actor_id: String, reduced_motion: bool = false) -> bool:
 	if room == null:
 		set_overview_view(reduced_motion)
 		return false
-	var target := room.to_global(room.to_local(seat.global_position) + Vector3.UP * 1.52)
+	var delegate := seat.get_node_or_null("Delegate_" + actor_id) as Node3D
+	var origin := delegate.global_position if delegate != null else seat.global_position
+	var target := origin + Vector3.UP * SPEAKER_TARGET_HEIGHT
 	if camera_origin.distance_squared_to(target) < 0.01:
 		set_overview_view(reduced_motion)
 		return false
@@ -92,7 +95,7 @@ func _overview_frame() -> Transform3D:
 	var eye := _player_eye()
 	var room := get_node_or_null("VersaillesRoom") as Node3D
 	if eye != null and room != null:
-		var target := room.to_global(Vector3(0.0, 1.05, 0.0))
+		var target := room.to_global(Vector3(0.0, 0.92, 0.0))
 		return Transform3D(Basis.IDENTITY, eye.global_position).looking_at(target, Vector3.UP)
 	var local_frame := Transform3D(
 		Basis.from_euler(DEFAULT_CAMERA_ROTATION_DEGREES * (PI / 180.0)),

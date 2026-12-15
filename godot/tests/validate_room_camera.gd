@@ -35,11 +35,11 @@ func _run() -> void:
 
 	var valid: bool = room.call("set_speaker_view", "china", true)
 	var china := seating.get_node("Participant_03") as Node3D
-	var target := china.global_position + Vector3.UP * 1.52
+	var target := china.global_position + Vector3.UP * 1.00
 	var direction := -camera.global_basis.z.normalized()
 	_expect(valid, "A current speaker is resolved")
 	_expect(direction.dot(camera.global_position.direction_to(target)) > 0.999, "Speaker view faces the speaker")
-	_expect(is_equal_approx(camera.fov, 58.0), "Reduced motion applies the speaker field of view immediately")
+	_expect(is_equal_approx(camera.fov, 44.0), "Reduced motion applies the speaker field of view immediately")
 	_expect(camera.get_parent() == room, "Speaker view keeps the camera under the room")
 
 	valid = room.call("set_speaker_view", "missing", true)
@@ -55,7 +55,7 @@ func _run() -> void:
 	_expect(is_equal_approx(camera.fov, 72.0), "A reduced-motion change cancels an active transition")
 	room.call("set_speaker_view", "china", false)
 	await create_timer(0.45).timeout
-	_expect(is_equal_approx(camera.fov, 58.0), "Normal motion reaches the speaker view")
+	_expect(is_equal_approx(camera.fov, 44.0), "Normal motion reaches the speaker view")
 
 	# Match the client lifecycle when it replaces the roster.
 	room.call("set_player_seat_index", -1)
@@ -68,7 +68,7 @@ func _run() -> void:
 	_add_delegate(seating, 2, "france")
 	room.call("set_player_seat_index", 1)
 	_expect(room.call("set_speaker_view", "china", true), "Reordered roster resolves the new seat")
-	var new_target := (seating.get_node("Participant_01") as Node3D).global_position + Vector3.UP * 1.52
+	var new_target := (seating.get_node("Participant_01") as Node3D).global_position + Vector3.UP * 1.00
 	_expect((-camera.global_basis.z.normalized()).dot(camera.global_position.direction_to(new_target)) > 0.999, "Reordered speaker is framed")
 	await _finish(room)
 

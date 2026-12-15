@@ -288,7 +288,9 @@ func _populate_delegates(room: Node3D, scenario: Dictionary) -> void:
 		if actor == null:
 			continue
 		actor.name = "Delegate_" + id
-		actor.position = Vector3.ZERO
+		# Bring the occupied chairs toward the table so the seated reach
+		# places the delegates' hands at its edge. The player eye stays fixed.
+		actor.position = Vector3.ZERO if is_player_seat else Vector3(0, 0, 0.22)
 		actor.visible = not is_player_seat
 		seat.add_child(actor)
 		var animation_player := _find_animation_player(actor)

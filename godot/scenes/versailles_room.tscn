@@ -233,8 +233,8 @@ size = Vector3(0.29, 0.016, 0.4)
 background_mode = 1
 background_color = Color(0.11, 0.14, 0.18, 1)
 ambient_light_source = 2
-ambient_light_color = Color(0.79, 0.74, 0.63, 1)
-ambient_light_energy = 0.85
+ambient_light_color = Color(0.78, 0.81, 0.84, 1)
+ambient_light_energy = 0.72
 
 [node name="VersaillesRoom" type="Node3D" unique_id=1066995368]
 
@@ -658,21 +658,35 @@ participant_countries = PackedStringArray("United Kingdom", "France", "China")
 
 [node name="SoftWindowLight" type="DirectionalLight3D" parent="Lighting" unique_id=1880267215]
 transform = Transform3D(0.8571673, 0.30995762, -0.41132772, 0, 0.79863554, 0.601815, 0.5150381, -0.51585615, 0.6845643, 0, 0, 0)
-light_color = Color(1, 0.88, 0.7, 1)
-light_energy = 1.05
+light_color = Color(0.79, 0.88, 1, 1)
+light_energy = 0.92
+shadow_enabled = true
 
 [node name="WarmChandelierLight" type="OmniLight3D" parent="Lighting" unique_id=365593685]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.48, 0)
 light_color = Color(1, 0.78, 0.48, 1)
-light_energy = 0.65
+light_energy = 0.48
 omni_range = 9.0
 omni_attenuation = 1.4
 
 [node name="WindowFill" type="OmniLight3D" parent="Lighting"]
 position = Vector3(-2.4, 2.45, -1.6)
 light_color = Color(0.73, 0.83, 1, 1)
-light_energy = 0.35
+light_energy = 0.30
 omni_range = 5.5
+
+[node name="TableKey" type="OmniLight3D" parent="Lighting"]
+position = Vector3(0, 2.35, 0.35)
+light_color = Color(0.96, 0.92, 0.84, 1)
+light_energy = 1.55
+omni_range = 4.5
+omni_attenuation = 1.4
+
+[node name="RearSeparation" type="OmniLight3D" parent="Lighting"]
+position = Vector3(0, 2.65, -2.6)
+light_color = Color(1, 0.86, 0.68, 1)
+light_energy = 0.45
+omni_range = 4.0
 
 [node name="Anchors" type="Node3D" parent="." unique_id=1847559052]
 

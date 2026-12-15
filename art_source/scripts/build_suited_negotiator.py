@@ -110,23 +110,22 @@ parser.add_argument(
 )
 parser.add_argument(
     "--artifact-root", type=pathlib.Path,
-    help="Write generated assets under this root instead of the project (safe trial output)",
+    help="Write generated assets under this root instead of the project",
 )
+parser.add_argument("--skip-previews", action="store_true", help="Save and export without rendering review images")
 script_args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 args = parser.parse_args(script_args)
 PERSONA_ID = args.persona
 NECK_HEAD_DROP_M = args.neck_head_drop_m
 if not 0.0 <= NECK_HEAD_DROP_M <= 0.060:
     raise ValueError("--neck-head-drop-m must be between 0 and 0.060 meters")
-if args.artifact_root and PERSONA_ID != "default":
-    raise ValueError("--artifact-root is currently supported only for the default negotiator")
 PRESET = resolve_persona(PERSONA_ID, PRESET)
 validate_persona_parameters(PRESET)
 ARTIFACT_ROOT = args.artifact_root.expanduser().resolve() if args.artifact_root else ROOT
 OUTPUT = ARTIFACT_ROOT / "art_source" / "output"
 V2_OUTPUT = OUTPUT / "v2"
 GODOT = ARTIFACT_ROOT / "godot" / "assets" / "characters"
-VARIANT_PATHS = variant_output_paths(ROOT, PERSONA_ID) if PERSONA_ID != "default" else None
+VARIANT_PATHS = variant_output_paths(ARTIFACT_ROOT, PERSONA_ID) if PERSONA_ID != "default" else None
 if VARIANT_PATHS:
     GLB_PATH = VARIANT_PATHS["glb"]
     BLEND_PATH = VARIANT_PATHS["blend"]
@@ -1302,6 +1301,9 @@ for side in (-1.0, 1.0):
     cube("Chair · armrest", (side * 0.355, 0.31, 0.73), (0.07, 0.60, 0.055), chair_wood)
     cube("Chair · armrest support", (side * 0.355, 0.55, 0.64), (0.055, 0.07, 0.18), chair_wood)
 
+from art_source.scripts.refine_room_delegate import refine_delegate
+refine_delegate(rig, PERSONA_ID, skinned, shirt_material)
+
 # Attach only the compatible seated Quaternius actions.
 old_objects = set(bpy.data.objects)
 bpy.ops.import_scene.gltf(filepath=str(SOURCE / "universal-animation-library.glb"))
@@ -1312,6 +1314,8 @@ clips = {
     "SeatedIdle": next(action for action in bpy.data.actions if "Sitting_Idle_Loop" in action.name),
     "SeatedTalking": next(action for action in bpy.data.actions if "Sitting_Talking_Loop" in action.name),
 }
+from art_source.scripts.fit_seated_hands import fit_seated_hands
+clips = fit_seated_hands(rig, clips)
 rig.animation_data_create()
 for name, action in clips.items():
     action.use_fake_user = True
@@ -1341,6 +1345,8 @@ bpy.ops.export_scene.gltf(
 print("EXPORTED", str(glb_path), glb_path.stat().st_size)
 bpy.ops.wm.save_as_mainfile(filepath=str(BLEND_PATH))
 print("SAVED BLEND")
+if args.skip_previews:
+    sys.exit(0)
 
 # Blender preview environment. None of these objects enter the exported GLB.
 for track in rig.animation_data.nla_tracks:
