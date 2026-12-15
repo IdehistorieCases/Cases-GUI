@@ -642,6 +642,7 @@ func _build_conversation() -> PanelContainer:
 	_next_prompt_label.name = "PromptHint"
 	column.add_child(_next_prompt_label)
 	_session_action_button = _make_button("Start forhandling", true)
+	_session_action_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_session_action_button.pressed.connect(_inline_session_action)
 	column.add_child(_session_action_button)
 	_review_button = _make_button("Gennemgå gemt indlæg", false)
@@ -2280,7 +2281,7 @@ func _render_results() -> void:
 			else "AFSLUTTET · REFLEKSIONEN KUNNE IKKE HENTES"
 		)
 	elif is_ready:
-		_results_status_label.text = "AFSLUTTET · KVALITATIV REFLEKSION · INGEN KARAKTER"
+		_results_status_label.text = "Resultat"
 	else:
 		_results_status_label.text = "AFSLUTTET · KVALITATIV REFLEKSION"
 
@@ -2328,7 +2329,7 @@ func _render_results() -> void:
 			var choice_line := "Tur %d" % int(choice.get("turn_number", 0))
 			if not action.is_empty():
 				choice_line += " · " + action
-			if not choice_summary.is_empty():
+			if not choice_summary.is_empty() and not action.to_lower().contains(choice_summary.to_lower()):
 				choice_line += "\n" + choice_summary
 			choice_lines.append(choice_line)
 		if not choice_lines.is_empty():
@@ -2418,7 +2419,8 @@ func _add_result_section(heading: String, body: String) -> void:
 		return
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 4)
-	column.add_child(_make_label(heading, 11, COLOR_GOLD, true))
+	var title := heading.substr(0, 1).to_upper() + heading.substr(1).to_lower()
+	column.add_child(_make_label(title, 11, COLOR_GOLD, true))
 	var label := _make_label(body, 13, COLOR_TEXT)
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	column.add_child(label)
