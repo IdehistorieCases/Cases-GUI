@@ -139,6 +139,11 @@ func _ready() -> void:
 	_build_interface()
 	_build_main_menu()
 	_api.call("set_base_url", _api_base_url)
+	# Let the web canvas and room finish their first frames before starting HTTP.
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if OS.has_feature("web"):
+		await get_tree().create_timer(1.0).timeout
 	_connect_backend()
 
 
@@ -1153,7 +1158,16 @@ func _connect_backend() -> void:
 	_set_busy(true)
 	_set_status("Kontrollerer backend …", "working")
 
-	var health: Dictionary = await _api.call("get_json", "/healthz", "")
+	var health: Dictionary = {}
+	for attempt in range(3):
+		health = await _api.call("get_json", "/healthz", "", 8.0)
+		if health.get("ok", false):
+			break
+		var status := int(health.get("status", 0))
+		if attempt == 2 or status not in [0, 502, 503, 504]:
+			break
+		_set_status("Forbindelsen svarer langsomt. Prøver igen …", "working")
+		await get_tree().create_timer(1.5 * (attempt + 1)).timeout
 	if not health.get("ok", false):
 		_backend_ready = false
 		_scenario_available = false
