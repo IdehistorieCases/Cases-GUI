@@ -172,6 +172,7 @@ func _run() -> void:
 			"ok": true,
 			"status": 200,
 			"data": {
+				"schema_version": 2,
 				"status": "ready",
 				"summary": "En kvalitativ refleksion.",
 				"player_choices": [],
@@ -238,7 +239,7 @@ func _run() -> void:
 		"A missing reflection summary is never rendered as the null token"
 	)
 
-	record["reflection"] = {"status": "ready", "summary": "<null>"}
+	record["reflection"] = {"schema_version": 1, "status": "ready", "summary": "Et ældre resumé."}
 	client.set("_reflection_result", record["reflection"])
 	client.set("_reflection_error", "")
 	var reflection_request_count := fake_api.post_requests.size()
@@ -246,6 +247,7 @@ func _run() -> void:
 		"ok": true,
 		"status": 200,
 		"data": {
+			"schema_version": 2,
 			"status": "ready",
 			"completion": {},
 			"summary": "Nyt resumé efter genhentning.",
@@ -269,15 +271,14 @@ func _run() -> void:
 	_expect(
 		fake_api.post_requests.size() == reflection_request_count + 1
 			and str(record.get("reflection", {}).get("summary", "")) == "Nyt resumé efter genhentning.",
-		"A cached null-token summary is discarded and fetched again"
+		"An older reflection is discarded and fetched again"
 	)
 
 	var long_message := "En lang besked " + "ord ".repeat(80)
 	client.call("_add_message", "TEST", long_message, "system")
 	var transcript := client.get("_transcript_column") as VBoxContainer
-	var last_card := transcript.get_child(transcript.get_child_count() - 1) as PanelContainer
-	var body := last_card.get_child(0).get_child(0).get_child(1) as Label
-	_expect(body != null and body.text == long_message, "Transcript retains the full supplied message")
+	var labels := _collect_label_texts(transcript)
+	_expect(labels.has(long_message), "Transcript retains the full supplied message")
 
 	client.free()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(test_store_path))

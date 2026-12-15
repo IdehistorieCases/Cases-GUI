@@ -19,12 +19,17 @@ const INITIALIZATION_POLL_LIMIT := 180
 const TURN_POLL_LIMIT := 360
 const REFLECTION_REQUEST_TIMEOUT_SECONDS := 300.0
 
-const COLOR_GOLD := Color(0.79, 0.64, 0.39, 1.0)
-const COLOR_TEXT := Color(0.91, 0.89, 0.83, 1.0)
-const COLOR_MUTED := Color(0.62, 0.65, 0.65, 1.0)
-const COLOR_GREEN := Color(0.53, 0.78, 0.61, 1.0)
-const COLOR_RED := Color(0.87, 0.49, 0.44, 1.0)
-const COLOR_AMBER := Color(0.91, 0.72, 0.39, 1.0)
+# Ink, paper and a single burgundy accent keep the room legible at a glance.
+const COLOR_GOLD := Color(0.39, 0.17, 0.20)
+const COLOR_TEXT := Color(0.16, 0.14, 0.13)
+const COLOR_MUTED := Color(0.34, 0.31, 0.28)
+const COLOR_GREEN := Color(0.16, 0.36, 0.25)
+const COLOR_RED := Color(0.57, 0.16, 0.16)
+const COLOR_AMBER := Color(0.45, 0.29, 0.10)
+const COLOR_PAPER := Color(0.96, 0.94, 0.89)
+const COLOR_RULE := Color(0.75, 0.70, 0.63)
+const COLOR_WHITE := Color(0.99, 0.98, 0.95)
+const COLOR_BURGUNDY := Color(0.39, 0.17, 0.20)
 
 var _api: Node
 var _room: Node3D
@@ -83,6 +88,32 @@ var _reflection_error := ""
 var _reflection_result: Dictionary = {}
 var _delegate_players: Dictionary = {}
 var _active_delegate_id := "france"
+var _hud_screen: Control
+var _hud_header: PanelContainer
+var _hud_sidebar: PanelContainer
+var _hud_conversation: PanelContainer
+var _points_button: Button
+var _room_button: Button
+var _speaker_button: Button
+var _notice_label: Label
+var _session_action_button: Button
+var _review_button: Button
+var _starter_toggle: Button
+var _starter_panel: VBoxContainer
+var _issue_picker: OptionButton
+var _starter_picker: OptionButton
+var _starter_context: Label
+var _starter_issues: Array = []
+var _expanded_issues: Dictionary = {}
+var _compact_points := false
+var _room_only := false
+var _speaker_view := false
+var _reduced_motion := false
+var _font_scale := 1.0
+var _last_notice := ""
+var _last_notice_state := ""
+var _heading_font: FontVariation
+var _saved_picker: OptionButton
 
 
 func _ready() -> void:
@@ -194,6 +225,7 @@ func _populate_delegates(room: Node3D, scenario: Dictionary) -> void:
 			seat.add_child(nameplate)
 
 	room.call("set_player_seat_index", player_seat_index)
+	_update_camera()
 
 
 func _find_animation_player(node: Node) -> AnimationPlayer:
@@ -244,95 +276,135 @@ func _build_interface() -> void:
 	canvas.name = "GameInterface"
 	canvas.layer = 10
 	add_child(canvas)
+	_hud_screen = Control.new()
+	_hud_screen.name = "HudRoot"
+	_hud_screen.mouse_filter = Control.MOUSE_FILTER_PASS
+	canvas.add_child(_hud_screen)
+	_hud_screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
-	var screen := Control.new()
-	screen.name = "HudRoot"
-	screen.mouse_filter = Control.MOUSE_FILTER_PASS
-	screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	canvas.add_child(screen)
-
-	var scrim := ColorRect.new()
-	scrim.color = Color(0.025, 0.035, 0.043, 0.03)
-	scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	scrim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	screen.add_child(scrim)
-
-	var header := _build_header()
-	header.anchor_left = 0.0
-	header.anchor_right = 1.0
-	header.anchor_top = 0.0
-	header.anchor_bottom = 0.0
-	header.offset_left = 22
-	header.offset_top = 18
-	header.offset_right = -22
-	header.offset_bottom = 80
-	screen.add_child(header)
-
-	var sidebar := _build_sidebar()
-	sidebar.anchor_left = 0.0
-	sidebar.anchor_right = 0.0
-	sidebar.anchor_top = 0.0
-	sidebar.anchor_bottom = 1.0
-	sidebar.offset_left = 22
-	sidebar.offset_top = 92
-	sidebar.offset_right = 322
-	sidebar.offset_bottom = -18
-	screen.add_child(sidebar)
-
-	var conversation := _build_conversation()
-	conversation.anchor_left = 0.0
-	conversation.anchor_right = 1.0
-	conversation.anchor_top = 0.50
-	conversation.anchor_bottom = 1.0
-	conversation.offset_left = 340
-	conversation.offset_top = 0
-	conversation.offset_right = -22
-	conversation.offset_bottom = -18
-	screen.add_child(conversation)
-
+	_font_scale = clampf(float(_store.get("font_scale", 1.0)), 1.0, 1.5)
+	_reduced_motion = bool(_store.get("reduced_motion", false))
+	_hud_header = _build_header()
+	_hud_screen.add_child(_hud_header)
+	_hud_sidebar = _build_sidebar()
+	_hud_screen.add_child(_hud_sidebar)
+	_hud_conversation = _build_conversation()
+	_hud_screen.add_child(_hud_conversation)
+	if is_inside_tree():
+		get_viewport().size_changed.connect(_apply_layout)
+		_apply_layout()
+	else:
+		tree_entered.connect(_on_hud_entered, CONNECT_ONE_SHOT)
 	_update_session_label()
 	_update_controls()
 
 
+func _on_hud_entered() -> void:
+	get_viewport().size_changed.connect(_apply_layout)
+	_apply_layout.call_deferred()
+
+
+func _apply_layout() -> void:
+	if not is_inside_tree() or _hud_conversation == null:
+		return
+	var viewport_size := get_viewport().get_visible_rect().size
+	var compact := viewport_size.x < 1050.0 or _font_scale > 1.15
+	var margin := 14.0
+	var header_height := maxf(64.0, 54.0 * _font_scale)
+	_hud_header.anchor_right = 1.0
+	_hud_header.offset_left = margin
+	_hud_header.offset_top = 10.0
+	_hud_header.offset_right = -margin
+	_hud_header.offset_bottom = 10.0 + header_height
+	_hud_sidebar.anchor_bottom = 1.0
+	_hud_sidebar.offset_left = margin
+	_hud_sidebar.offset_top = 20.0 + header_height
+	_hud_sidebar.offset_right = minf(310.0 * _font_scale, viewport_size.x - margin)
+	_hud_sidebar.offset_bottom = -margin
+	_hud_sidebar.visible = not _room_only and (not compact or _compact_points)
+	_hud_conversation.anchor_left = 0.0
+	_hud_conversation.anchor_right = 1.0
+	_hud_conversation.anchor_top = 0.0
+	_hud_conversation.anchor_bottom = 1.0
+	_hud_conversation.offset_left = margin if compact else _hud_sidebar.offset_right + 14.0
+	_hud_conversation.offset_right = -margin
+	_hud_conversation.offset_top = maxf(120.0 + header_height, minf(viewport_size.y * 0.31, 290.0))
+	_hud_conversation.offset_bottom = -margin
+	_hud_conversation.visible = not _room_only and not (compact and _compact_points)
+	_points_button.visible = compact and not _room_only
+	_points_button.text = "Samtale" if _compact_points else "Punkter"
+	_header_status.visible = viewport_size.x >= 970.0 and _font_scale <= 1.15
+	_connect_button.visible = viewport_size.x >= 850.0 and _font_scale <= 1.15
+	_room_button.text = "Vis samtale" if _room_only else "Vis rum"
+	_speaker_button.visible = not _room_only and viewport_size.x >= 680.0
+	_speaker_button.text = "Oversigt" if _speaker_view else "Vis taler"
+	# Keep the transcript usable on small displays.
+	_composer.custom_minimum_size = Vector2(0, 86.0 * _font_scale)
+	_send_button.custom_minimum_size = Vector2(110.0 * _font_scale, 38.0 * _font_scale)
+	_complete_button.custom_minimum_size = Vector2(110.0 * _font_scale, 38.0 * _font_scale)
+
+
+func _toggle_points() -> void:
+	_compact_points = not _compact_points
+	_apply_layout()
+
+
+func _toggle_room() -> void:
+	_room_only = not _room_only
+	_compact_points = false
+	_speaker_view = false
+	if _room != null and _room.has_method("set_overview_view"):
+		_room.call("set_overview_view", _reduced_motion)
+	_apply_layout()
+
+
+func _toggle_speaker() -> void:
+	_speaker_view = not _speaker_view
+	_update_camera()
+	_apply_layout()
+
+
+func _update_camera() -> void:
+	if _room == null:
+		return
+	if _speaker_view and _room.has_method("set_speaker_view"):
+		var found := bool(_room.call("set_speaker_view", _active_delegate_id, _reduced_motion))
+		if found:
+			return
+		_speaker_view = false
+	if _room.has_method("set_overview_view"):
+		_room.call("set_overview_view", _reduced_motion)
+
 func _build_header() -> PanelContainer:
-	var panel := _make_panel(Color(0.075, 0.09, 0.10, 0.96), COLOR_GOLD)
+	var panel := _make_panel(COLOR_PAPER, COLOR_RULE)
 	panel.name = "TopBar"
-	panel.custom_minimum_size = Vector2(0, 62)
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 14)
-	row.add_theme_constant_override("margin_left", 16)
-	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 17)
-	margin.add_theme_constant_override("margin_top", 10)
-	margin.add_theme_constant_override("margin_right", 17)
-	margin.add_theme_constant_override("margin_bottom", 10)
-	panel.add_child(margin)
-	margin.add_child(row)
-
-	var brand := VBoxContainer.new()
-	brand.custom_minimum_size = Vector2(158, 0)
+	row.add_theme_constant_override("separation", 8)
+	panel.add_child(row)
+	var brand := _make_label("CASES · Paris 1919", 20, COLOR_GOLD, true)
+	brand.autowrap_mode = TextServer.AUTOWRAP_OFF
 	brand.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	brand.add_theme_constant_override("separation", 0)
-	brand.add_child(_make_label("CASES", 20, COLOR_GOLD, true))
-	brand.add_child(_make_label("PARIS · 1919", 11, COLOR_MUTED, true))
 	row.add_child(brand)
-
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(spacer)
-
-	_header_status = _make_label("Forbinder …", 13, COLOR_AMBER, true)
-	_header_status.custom_minimum_size = Vector2(168, 0)
+	_header_status = _make_label("Forbinder …", 12, COLOR_AMBER, true)
+	_header_status.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_header_status.size_flags_horizontal = Control.SIZE_SHRINK_END
-	_header_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	row.add_child(_header_status)
-
+	_points_button = _make_button("Punkter", false)
+	_points_button.pressed.connect(_toggle_points)
+	row.add_child(_points_button)
+	_speaker_button = _make_button("Vis taler", false)
+	_speaker_button.pressed.connect(_toggle_speaker)
+	row.add_child(_speaker_button)
+	_room_button = _make_button("Vis rum", false)
+	_room_button.pressed.connect(_toggle_room)
+	row.add_child(_room_button)
 	_connect_button = _make_button("Forbind igen", false)
-	_connect_button.custom_minimum_size = Vector2(132, 38)
 	_connect_button.pressed.connect(_connect_backend)
 	row.add_child(_connect_button)
 	return panel
-
 
 func _build_sidebar() -> PanelContainer:
 	var panel := _make_panel(Color(0.075, 0.09, 0.10, 0.95), Color(0.35, 0.33, 0.27, 1.0))
@@ -436,6 +508,29 @@ func _build_sidebar() -> PanelContainer:
 	_endpoint_input.custom_minimum_size = Vector2(0, 38)
 	_endpoint_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_connection_details.add_child(_endpoint_input)
+	_endpoint_input.add_theme_font_size_override("font_size", _scaled_size(18))
+	_endpoint_input.set_meta("base_font_size", 18)
+	var reconnect := _make_button("Forbind igen", false)
+	reconnect.pressed.connect(_connect_backend)
+	_connection_details.add_child(reconnect)
+	var scale_label := _make_label("Tekststørrelse", 14, COLOR_TEXT, true)
+	_connection_details.add_child(scale_label)
+	var scale_picker := OptionButton.new()
+	scale_picker.add_item("Normal")
+	scale_picker.add_item("Stor")
+	scale_picker.add_item("Ekstra stor")
+	scale_picker.select(2 if _font_scale >= 1.45 else (1 if _font_scale >= 1.2 else 0))
+	scale_picker.add_theme_font_size_override("font_size", _scaled_size(18))
+	scale_picker.set_meta("base_font_size", 18)
+	scale_picker.item_selected.connect(_set_font_scale)
+	_connection_details.add_child(scale_picker)
+	var motion_toggle := CheckButton.new()
+	motion_toggle.text = "Reducer kamerabevægelse"
+	motion_toggle.button_pressed = _reduced_motion
+	motion_toggle.add_theme_font_size_override("font_size", _scaled_size(18))
+	motion_toggle.set_meta("base_font_size", 18)
+	motion_toggle.toggled.connect(_set_reduced_motion)
+	_connection_details.add_child(motion_toggle)
 	_sidebar_status = _make_label("Backend kontrolleres …", 12, COLOR_AMBER)
 	_connection_details.add_child(_sidebar_status)
 	_narrator_status_label = _make_label("ChatGPT 6 Luna: kontrolleres …", 12, COLOR_MUTED)
@@ -450,12 +545,16 @@ func _build_sidebar() -> PanelContainer:
 
 	_new_session_button = _make_button("Start forhandling", true)
 	_new_session_button.custom_minimum_size = Vector2(0, 42)
-	_new_session_button.pressed.connect(_start_new_session)
+	_new_session_button.pressed.connect(_confirm_new_session)
 	actions.add_child(_new_session_button)
 
-	_resume_button = _make_button("Fortsæt gemt spil", false)
+	_saved_picker = OptionButton.new()
+	_saved_picker.add_theme_font_size_override("font_size", _scaled_size(18))
+	_saved_picker.set_meta("base_font_size", 18)
+	actions.add_child(_saved_picker)
+	_resume_button = _make_button("Åbn valgt spil", false)
 	_resume_button.custom_minimum_size = Vector2(0, 38)
-	_resume_button.pressed.connect(_resume_saved_session)
+	_resume_button.pressed.connect(_resume_selected_session)
 	actions.add_child(_resume_button)
 
 	_retry_opening_button = _make_button("Prøv åbningen igen", false)
@@ -479,128 +578,127 @@ func _build_sidebar() -> PanelContainer:
 
 
 func _build_conversation() -> PanelContainer:
-	var panel := _make_panel(Color(0.075, 0.09, 0.10, 0.92), Color(0.35, 0.33, 0.27, 1.0))
+	var panel := _make_panel(COLOR_PAPER, COLOR_RULE)
 	panel.name = "NegotiationPanel"
-	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	panel.size_flags_stretch_ratio = 0.75
-	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-
 	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 17)
+	margin.add_theme_constant_override("margin_left", 18)
 	margin.add_theme_constant_override("margin_top", 14)
-	margin.add_theme_constant_override("margin_right", 17)
+	margin.add_theme_constant_override("margin_right", 18)
 	margin.add_theme_constant_override("margin_bottom", 14)
 	panel.add_child(margin)
-
 	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", 10)
+	column.add_theme_constant_override("separation", 8)
 	margin.add_child(column)
 
-	var top := HBoxContainer.new()
-	top.add_theme_constant_override("separation", 10)
-	column.add_child(top)
-	var title_block := VBoxContainer.new()
-	title_block.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title_block.add_theme_constant_override("separation", 1)
-	title_block.add_child(_make_label("FORHANDLING", 14, COLOR_GOLD, true))
-	title_block.add_child(_make_label("Skriv et forslag. De andre delegationer svarer.", 12, COLOR_MUTED))
-	top.add_child(title_block)
+	var heading := HBoxContainer.new()
+	column.add_child(heading)
+	var title := _make_label("Forhandlingen", 20, COLOR_TEXT, true)
+	heading.add_child(title)
+	_turn_status_label = _make_label("Klar til start", 14, COLOR_GOLD, true)
+	_turn_status_label.size_flags_horizontal = Control.SIZE_SHRINK_END
+	_turn_status_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	heading.add_child(_turn_status_label)
+	_simulation_badge = _make_label("Simuleret dialog", 12, COLOR_MUTED)
+	_simulation_badge.visible = false
+	column.add_child(_simulation_badge)
+	_notice_label = _make_label("", 16, COLOR_AMBER)
+	_notice_label.visible = false
+	column.add_child(_notice_label)
+	column.add_child(_make_separator())
 
-	var status_block := VBoxContainer.new()
-	status_block.custom_minimum_size = Vector2(204, 0)
-	status_block.size_flags_horizontal = Control.SIZE_SHRINK_END
-	status_block.add_theme_constant_override("separation", 2)
-	status_block.alignment = BoxContainer.ALIGNMENT_END
-	top.add_child(status_block)
-	_turn_status_label = _make_label("KLAR TIL START", 12, COLOR_GOLD, true)
-	_turn_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	status_block.add_child(_turn_status_label)
-	_simulation_badge = _make_label("FIKTIV FORHANDLING", 10, COLOR_AMBER, true)
-	_simulation_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	status_block.add_child(_simulation_badge)
-
-	var divider := _make_separator()
-	column.add_child(divider)
-
-	var transcript_scroll := ScrollContainer.new()
-	transcript_scroll.name = "TranscriptScroll"
-	transcript_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	transcript_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	transcript_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	column.add_child(transcript_scroll)
-
+	var scroll := ScrollContainer.new()
+	scroll.name = "TranscriptScroll"
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	column.add_child(scroll)
 	_transcript_column = VBoxContainer.new()
 	_transcript_column.name = "Transcript"
 	_transcript_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_transcript_column.add_theme_constant_override("separation", 9)
-	transcript_scroll.add_child(_transcript_column)
-	_add_message(
-		"KLAR TIL FORHANDLING",
-		"Start forhandlingen for at læse oplægget.",
-		"system"
-	)
+	_transcript_column.add_theme_constant_override("separation", 12)
+	scroll.add_child(_transcript_column)
+	_add_message("Før du starter", "Start en forhandling for at læse oplægget og tale med delegationerne.", "system")
 
-	_next_prompt_label = _make_label(
-		"Dit forslag og delegationernes svar vises her.",
-		12,
-		COLOR_MUTED
-	)
+	_next_prompt_label = _make_label("Du kan genoptage dit seneste spil eller starte en ny forhandling.", 16, COLOR_MUTED)
 	_next_prompt_label.name = "PromptHint"
-	_next_prompt_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	column.add_child(_next_prompt_label)
+	_session_action_button = _make_button("Start forhandling", true)
+	_session_action_button.pressed.connect(_inline_session_action)
+	column.add_child(_session_action_button)
+	_review_button = _make_button("Gennemgå gemt indlæg", false)
+	_review_button.visible = false
+	_review_button.pressed.connect(_review_pending_turn)
+	column.add_child(_review_button)
+	_starter_toggle = _make_button("Skrivehjælp", false)
+	_starter_toggle.toggle_mode = true
+	_starter_toggle.toggled.connect(_toggle_starters)
+	column.add_child(_starter_toggle)
+	_starter_panel = VBoxContainer.new()
+	_starter_panel.visible = false
+	_starter_panel.add_theme_constant_override("separation", 6)
+	column.add_child(_starter_panel)
+	var choices := HBoxContainer.new()
+	_starter_panel.add_child(choices)
+	_issue_picker = OptionButton.new()
+	_issue_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_issue_picker.add_theme_font_size_override("font_size", _scaled_size(18))
+	_issue_picker.set_meta("base_font_size", 18)
+	_issue_picker.item_selected.connect(_update_starter_context)
+	choices.add_child(_issue_picker)
+	_starter_picker = OptionButton.new()
+	for choice in ["Spørg om vilkår", "Foreslå ændring", "Søg kompromis"]:
+		_starter_picker.add_item(choice)
+	_starter_picker.add_theme_font_size_override("font_size", _scaled_size(18))
+	_starter_picker.set_meta("base_font_size", 18)
+	choices.add_child(_starter_picker)
+	_starter_context = _make_label("", 14, COLOR_MUTED)
+	_starter_panel.add_child(_starter_context)
+	var insert_button := _make_button("Tilføj til kladde", false)
+	insert_button.pressed.connect(_insert_starter)
+	_starter_panel.add_child(insert_button)
 
 	_composer_row = HBoxContainer.new()
 	_composer_row.name = "ComposerRow"
 	_composer_row.add_theme_constant_override("separation", 10)
 	column.add_child(_composer_row)
-
 	_composer = TextEdit.new()
 	_composer.name = "ProposalComposer"
-	_composer.custom_minimum_size = Vector2(0, 82)
+	_composer.custom_minimum_size = Vector2(0, 86)
 	_composer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_composer.placeholder_text = "Skriv dit forslag …"
+	_composer.placeholder_text = "Skriv dit indlæg …"
 	_composer.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	_composer.add_theme_font_size_override("font_size", _scaled_size(20))
+	_composer.set_meta("base_font_size", 20)
 	_composer.add_theme_color_override("font_color", COLOR_TEXT)
 	_composer.add_theme_color_override("font_placeholder_color", COLOR_MUTED)
-	_composer.add_theme_stylebox_override(
-		"normal",
-		_make_style(Color(0.045, 0.058, 0.066, 0.96), Color(0.28, 0.31, 0.31, 1.0), 8)
-	)
-	_composer.add_theme_stylebox_override(
-		"focus",
-		_make_style(Color(0.045, 0.058, 0.066, 0.98), COLOR_GOLD, 8)
-	)
+	_composer.add_theme_stylebox_override("normal", _make_style(COLOR_WHITE, COLOR_RULE, 4))
+	var edit_focus := _make_style(COLOR_WHITE, COLOR_GOLD, 4)
+	edit_focus.set_border_width_all(2)
+	_composer.add_theme_stylebox_override("focus", edit_focus)
+	_composer.text_changed.connect(_save_draft)
 	_composer_row.add_child(_composer)
-
+	var actions := VBoxContainer.new()
+	actions.add_theme_constant_override("separation", 6)
+	_composer_row.add_child(actions)
 	_send_button = _make_button("Send forslag", true)
 	_send_button.name = "SendProposalButton"
-	_send_button.tooltip_text = "Send forslaget til de andre delegationer."
-	_send_button.custom_minimum_size = Vector2(136, 82)
 	_send_button.pressed.connect(_submit_turn)
-	_composer_row.add_child(_send_button)
-
-	_complete_button = _make_button("Afslut forhandling", false)
+	actions.add_child(_send_button)
+	_complete_button = _make_button("Afslut", false)
 	_complete_button.name = "CompleteSessionButton"
-	_complete_button.tooltip_text = "Afslut forhandlingen og gå til refleksionen."
-	_complete_button.custom_minimum_size = Vector2(132, 82)
-	_complete_button.pressed.connect(_complete_session)
-	_composer_row.add_child(_complete_button)
+	_complete_button.tooltip_text = "Afslut forhandlingen og læs refleksionen."
+	_complete_button.pressed.connect(_confirm_complete_session)
+	actions.add_child(_complete_button)
 
-	_results_panel = _make_panel(Color(0.085, 0.11, 0.105, 0.96), Color(0.38, 0.53, 0.41, 1.0))
+	_results_panel = _make_panel(COLOR_PAPER, COLOR_RULE)
 	_results_panel.name = "ResultsReflectionPanel"
 	_results_panel.custom_minimum_size = Vector2(0, 184)
 	_results_panel.visible = false
 	column.add_child(_results_panel)
-	var results_margin := MarginContainer.new()
-	results_margin.add_theme_constant_override("margin_left", 14)
-	results_margin.add_theme_constant_override("margin_top", 10)
-	results_margin.add_theme_constant_override("margin_right", 14)
-	results_margin.add_theme_constant_override("margin_bottom", 10)
-	_results_panel.add_child(results_margin)
 	var results_column := VBoxContainer.new()
 	results_column.add_theme_constant_override("separation", 6)
-	results_margin.add_child(results_column)
-	_results_status_label = _make_label("REFLEKSION", 12, COLOR_GOLD, true)
+	_results_panel.add_child(results_column)
+	_results_status_label = _make_label("Refleksion", 16, COLOR_GOLD, true)
 	_results_status_label.name = "ReflectionStatus"
 	results_column.add_child(_results_status_label)
 	_results_scroll = ScrollContainer.new()
@@ -616,12 +714,188 @@ func _build_conversation() -> PanelContainer:
 	_results_scroll.add_child(_results_content)
 	_retry_reflection_button = _make_button("Hent refleksion igen", false)
 	_retry_reflection_button.name = "RetryReflectionButton"
-	_retry_reflection_button.custom_minimum_size = Vector2(0, 34)
 	_retry_reflection_button.visible = false
 	_retry_reflection_button.pressed.connect(_request_reflection)
 	results_column.add_child(_retry_reflection_button)
 	return panel
 
+
+func _scaled_size(base: int) -> int:
+	return roundi(float(base) * _font_scale)
+
+
+func _set_font_scale(index: int) -> void:
+	_font_scale = [1.0, 1.25, 1.5][clampi(index, 0, 2)]
+	_store["font_scale"] = _font_scale
+	_save_store()
+	for control in _hud_screen.find_children("*", "Control", true, false):
+		if control.has_meta("base_font_size"):
+			control.add_theme_font_size_override("font_size", _scaled_size(int(control.get_meta("base_font_size"))))
+	_apply_layout()
+
+
+func _set_reduced_motion(enabled: bool) -> void:
+	_reduced_motion = enabled
+	_store["reduced_motion"] = enabled
+	_save_store()
+	_update_camera()
+
+
+func _toggle_starters(enabled: bool) -> void:
+	_starter_panel.visible = enabled
+	if enabled:
+		_update_starter_issues()
+
+
+func _update_starter_issues() -> void:
+	if _issue_picker == null:
+		return
+	var selected_id := ""
+	if _issue_picker.selected >= 0 and _issue_picker.selected < _starter_issues.size():
+		selected_id = str(_starter_issues[_issue_picker.selected].get("id", ""))
+	_issue_picker.clear()
+	_starter_issues.clear()
+	var state: Variant = _session_snapshot.get("state", {})
+	var issues: Variant = state.get("negotiation_issues", []) if state is Dictionary else []
+	if not issues is Array or issues.is_empty():
+		issues = _scenario.get("negotiation_issues", [])
+	if issues is Array:
+		for issue in issues:
+			if not issue is Dictionary or str(issue.get("id", "")).is_empty():
+				continue
+			var resolved: Dictionary = _resolved_issue(issue)
+			_starter_issues.append(resolved)
+			_issue_picker.add_item(_reflection_text(resolved.get("title")) if not _reflection_text(resolved.get("title")).is_empty() else str(resolved.get("id")))
+			if str(issue.get("id")) == selected_id:
+				_issue_picker.select(_starter_issues.size() - 1)
+	_update_starter_context(_issue_picker.selected)
+
+
+func _resolved_issue(issue: Dictionary) -> Dictionary:
+	var resolved := {}
+	var definitions: Variant = _scenario.get("negotiation_issues", [])
+	if definitions is Array:
+		for definition in definitions:
+			if definition is Dictionary and str(definition.get("id", "")) == str(issue.get("id", "")):
+				resolved = definition.duplicate()
+				break
+	resolved.merge(issue, true)
+	return resolved
+
+
+func _update_starter_context(index: int) -> void:
+	if _starter_context == null:
+		return
+	if index < 0 or index >= _starter_issues.size():
+		_starter_context.text = "Ingen forhandlingspunkter er indlæst."
+		return
+	var issue: Dictionary = _starter_issues[index]
+	var description := _reflection_text(issue.get("description"))
+	_starter_context.text = _clip_board_text(description, 180)
+
+
+func _insert_starter() -> void:
+	var index := _issue_picker.selected
+	if index < 0 or index >= _starter_issues.size() or not _composer.editable:
+		return
+	var issue: Dictionary = _starter_issues[index]
+	var title := _reflection_text(issue.get("title"))
+	if title.is_empty():
+		title = str(issue.get("id", ""))
+	var starter := ""
+	match _starter_picker.selected:
+		0:
+			starter = "Hvilken betingelse skal være opfyldt, før I kan støtte et forslag om %s?" % title
+		1:
+			starter = "Jeg foreslår, at vi undersøger en ændring af %s. Hvilken omkostning ser I?" % title
+		2:
+			starter = "Kan vi finde et kompromis om %s, hvis begge delegationer får deres vigtigste hensyn belyst?" % title
+	if _starter_picker.selected == 1:
+		match str(issue.get("id", "")):
+			"french_security":
+				starter = "Jeg anbefaler en tidsbegrænset garanti, fordi …"
+			"reparations":
+				starter = "Jeg foreslår en betalingsplan for erstatningen, så …"
+			"shandong":
+				starter = "Jeg anbefaler, at Kina bliver hørt om Shandong, før …"
+	if str(issue.get("id", "")) == "shandong" and _starter_picker.selected == 0:
+		starter = "Hvordan kan Kina blive hørt om Shandong, før der gives en anbefaling?"
+	if not _composer.text.strip_edges().is_empty():
+		_composer.text += "\n\n"
+	_composer.text += starter
+	_save_draft()
+	_composer.set_caret_line(_composer.get_line_count() - 1)
+	_composer.grab_focus()
+	_starter_toggle.button_pressed = false
+
+
+func _save_draft() -> void:
+	var record := _current_record()
+	if record.is_empty() or _composer == null:
+		return
+	record["draft"] = _composer.text
+	_save_store()
+
+
+func _inline_session_action() -> void:
+	var record := _current_record()
+	if _session_completed or record.is_empty():
+		_confirm_new_session()
+	else:
+		_resume_saved_session()
+
+
+func _confirm_new_session() -> void:
+	if _operation_in_progress:
+		return
+	if _current_record().is_empty() or _session_completed:
+		_start_new_session()
+		return
+	_confirm_action(
+		"Start en ny forhandling?",
+		"Den nuværende forhandling og dens kladde bliver gemt lokalt. En ny forhandling åbnes.",
+		"Start ny",
+		_start_new_session
+	)
+
+
+func _confirm_complete_session() -> void:
+	if _operation_in_progress:
+		return
+	var record := _current_record()
+	var pending: Variant = record.get("pending_turn", {})
+	if pending is Dictionary and not pending.is_empty():
+		_set_status("Afklar det gemte indlæg, før du afslutter.", "error")
+		return
+	var completion: Variant = record.get("pending_completion", {})
+	if completion is Dictionary and not completion.is_empty():
+		_complete_session()
+		return
+	var message := "Forhandlingen afsluttes, og du får en refleksion over dine valg."
+	if _composer != null and not _composer.text.strip_edges().is_empty():
+		message += " Din usendte kladde bliver ikke sendt."
+	_confirm_action("Afslut forhandlingen?", message, "Afslut", _complete_session)
+
+
+func _confirm_action(title: String, message: String, action_label: String, action: Callable) -> void:
+	var dialog := ConfirmationDialog.new()
+	dialog.title = title
+	dialog.dialog_text = message
+	dialog.ok_button_text = action_label
+	dialog.cancel_button_text = "Annuller"
+	dialog.min_size = Vector2i(440, 150)
+	dialog.get_label().add_theme_font_size_override("font_size", _scaled_size(18))
+	dialog.get_ok_button().add_theme_font_size_override("font_size", _scaled_size(18))
+	dialog.get_cancel_button().add_theme_font_size_override("font_size", _scaled_size(18))
+	add_child(dialog)
+	dialog.confirmed.connect(func() -> void:
+		dialog.queue_free()
+		action.call()
+	)
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.close_requested.connect(dialog.queue_free)
+	dialog.popup_centered()
+	dialog.get_cancel_button().call_deferred("grab_focus")
 
 func _make_label(
 	text_value: String,
@@ -633,43 +907,56 @@ func _make_label(
 	label.text = text_value
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	label.add_theme_font_size_override("font_size", font_size)
-	label.add_theme_color_override("font_color", COLOR_GOLD if bold and color == COLOR_TEXT else color)
+	var base_size := 18
+	if font_size <= 11:
+		base_size = 16
+	elif font_size >= 18:
+		base_size = 22
+	elif font_size >= 15:
+		base_size = 20
+	label.set_meta("base_font_size", base_size)
+	label.add_theme_font_size_override("font_size", _scaled_size(base_size))
+	label.add_theme_color_override("font_color", color)
 	if bold:
-		label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.4))
+		if _heading_font == null:
+			_heading_font = FontVariation.new()
+			_heading_font.base_font = ThemeDB.fallback_font
+			_heading_font.variation_embolden = 0.6
+		label.add_theme_font_override("font", _heading_font)
+		label.add_theme_constant_override("line_spacing", 2)
 	return label
 
 
 func _make_separator() -> HSeparator:
 	var separator := HSeparator.new()
-	separator.add_theme_color_override("color", Color(0.36, 0.34, 0.29, 0.75))
+	var rule := StyleBoxLine.new()
+	rule.color = COLOR_RULE
+	rule.thickness = 1
+	separator.add_theme_stylebox_override("separator", rule)
 	return separator
 
 
-func _make_panel(background: Color, border: Color) -> PanelContainer:
+func _make_panel(_background: Color, _border: Color) -> PanelContainer:
 	var panel := PanelContainer.new()
-	var hud_background := background
-	hud_background.a = minf(hud_background.a, 0.62)
-	panel.add_theme_stylebox_override("panel", _make_style(hud_background, border, 12))
+	var style := _make_style(COLOR_PAPER, COLOR_RULE, 5)
+	style.content_margin_left = 0
+	style.content_margin_top = 0
+	style.content_margin_right = 0
+	style.content_margin_bottom = 0
+	panel.add_theme_stylebox_override("panel", style)
 	return panel
 
 
 func _make_style(background: Color, border: Color, radius: int) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
-	style.bg_color = background
+	style.bg_color = Color(background.r, background.g, background.b, 1.0)
 	style.border_color = border
-	style.border_width_left = 1
-	style.border_width_top = 1
-	style.border_width_right = 1
-	style.border_width_bottom = 1
-	style.corner_radius_top_left = radius
-	style.corner_radius_top_right = radius
-	style.corner_radius_bottom_left = radius
-	style.corner_radius_bottom_right = radius
-	style.content_margin_left = 9
-	style.content_margin_top = 7
-	style.content_margin_right = 9
-	style.content_margin_bottom = 7
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(radius)
+	style.content_margin_left = 10
+	style.content_margin_top = 6
+	style.content_margin_right = 10
+	style.content_margin_bottom = 6
 	return style
 
 
@@ -677,23 +964,23 @@ func _make_button(text_value: String, primary: bool) -> Button:
 	var button := Button.new()
 	button.text = text_value
 	button.focus_mode = Control.FOCUS_ALL
-	button.add_theme_font_size_override("font_size", 13)
-	button.add_theme_color_override("font_color", COLOR_TEXT)
-	button.add_theme_color_override("font_hover_color", Color.WHITE)
-	button.add_theme_color_override("font_pressed_color", COLOR_TEXT)
-	button.add_theme_color_override("font_disabled_color", Color(0.45, 0.47, 0.45, 1))
-	var base := Color(0.29, 0.23, 0.14, 0.98) if primary else Color(0.11, 0.14, 0.15, 0.98)
-	var border := COLOR_GOLD if primary else Color(0.31, 0.34, 0.33, 1)
-	button.add_theme_stylebox_override("normal", _make_style(base, border, 8))
-	button.add_theme_stylebox_override("hover", _make_style(base.lightened(0.12), COLOR_GOLD, 8))
-	button.add_theme_stylebox_override("pressed", _make_style(base.darkened(0.12), border, 8))
-	button.add_theme_stylebox_override(
-		"disabled",
-		_make_style(Color(0.10, 0.11, 0.11, 0.96), Color(0.24, 0.25, 0.23, 1), 8)
-	)
-	button.add_theme_stylebox_override("focus", _make_style(base, COLOR_GOLD, 8))
+	button.set_meta("base_font_size", 18)
+	button.add_theme_font_size_override("font_size", _scaled_size(18))
+	button.add_theme_color_override("font_color", COLOR_WHITE if primary else COLOR_TEXT)
+	button.add_theme_color_override("font_hover_color", COLOR_WHITE if primary else COLOR_GOLD)
+	button.add_theme_color_override("font_pressed_color", COLOR_WHITE if primary else COLOR_GOLD)
+	button.add_theme_color_override("font_disabled_color", COLOR_MUTED)
+	var base := COLOR_BURGUNDY if primary else COLOR_WHITE
+	var border := COLOR_BURGUNDY if primary else COLOR_RULE
+	button.add_theme_stylebox_override("normal", _make_style(base, border, 4))
+	button.add_theme_stylebox_override("hover", _make_style(base.darkened(0.08) if primary else COLOR_PAPER, COLOR_GOLD, 4))
+	button.add_theme_stylebox_override("pressed", _make_style(base.darkened(0.14) if primary else COLOR_PAPER.darkened(0.05), COLOR_GOLD, 4))
+	button.add_theme_stylebox_override("disabled", _make_style(COLOR_PAPER.darkened(0.05), COLOR_RULE, 4))
+	var focus := _make_style(Color.TRANSPARENT, COLOR_GOLD, 4)
+	focus.draw_center = false
+	focus.set_border_width_all(2)
+	button.add_theme_stylebox_override("focus", focus)
 	return button
-
 
 func _connect_backend() -> void:
 	if _operation_in_progress:
@@ -778,7 +1065,10 @@ func _connect_backend() -> void:
 		"CASES backend ready: %s/%s; gpt6_luna_high_ready=%s"
 		% [str(_scenario.get("slug", "")), str(_scenario.get("version", "")), str(_narrator_ready)]
 	)
-	_set_status("Backend og database er klar.", "ok")
+	if _narrator_ready:
+		_set_status("Forbundet. Scenariet er klar.", "ok")
+	else:
+		_set_status("Scenariet er indlæst, men fortælleren er ikke klar. Kontrollér forbindelsen.", "error")
 	_sidebar_status.text = "Forbundet · %s" % _api_base_url
 	_sidebar_status.add_theme_color_override("font_color", COLOR_GREEN)
 	_update_session_label()
@@ -833,14 +1123,13 @@ func _update_scenario_labels() -> void:
 			if is_versailles
 			else str(_player_role.get("introduction", "Du rådgiver en delegation ved fredsforhandlingerne."))
 		)
-		_role_intro_label.add_theme_font_size_override("font_size", 12)
 	else:
 		_role_title_label.text = "Den britiske rolle mangler"
 		_role_intro_label.text = "Tjek, at scenariet er hentet korrekt fra serveren."
 
 
 func _start_new_session() -> void:
-	if _operation_in_progress or not _backend_ready or not _scenario_available:
+	if _operation_in_progress or not _backend_ready or not _scenario_available or not _narrator_ready:
 		return
 	if not _current_record().is_empty() and str(_current_record().get("session_id", "")).is_empty():
 		_set_status("Genoptag først den igangværende oprettelse.", "error")
@@ -862,6 +1151,8 @@ func _start_new_session() -> void:
 		"capability": _make_capability(),
 		"pending_turn": {},
 		"pending_request_id": "",
+		"draft": "",
+		"pending_needs_review": false,
 		"reflection": {},
 		"pending_completion": {},
 	}
@@ -869,7 +1160,13 @@ func _start_new_session() -> void:
 	sessions.append(record)
 	_store["sessions"] = sessions
 	_store["current_session_local_id"] = record["local_id"]
+	_session_snapshot = {}
+	_opening = {}
+	_turns = []
+	_composer.text = ""
 	_save_store()
+	_update_issue_board()
+	_render_transcript()
 	_operation_in_progress = true
 	_update_controls()
 	_set_status("Opretter en fast britisk session …", "working")
@@ -879,6 +1176,54 @@ func _start_new_session() -> void:
 		_update_controls()
 		return
 	await _restore_session(record)
+
+
+func _refresh_saved_picker() -> void:
+	if _saved_picker == null:
+		return
+	var selected_id := ""
+	if _saved_picker.selected >= 0:
+		selected_id = str(_saved_picker.get_item_metadata(_saved_picker.selected))
+	if selected_id.is_empty():
+		selected_id = str(_store.get("current_session_local_id", ""))
+	_saved_picker.clear()
+	var sessions: Variant = _store.get("sessions", [])
+	if not sessions is Array:
+		return
+	for index in range(sessions.size()):
+		var record: Variant = sessions[index]
+		if not record is Dictionary:
+			continue
+		var local_id := str(record.get("local_id", ""))
+		if local_id.is_empty():
+			continue
+		var caption := "Forhandling %d" % (index + 1)
+		if local_id == str(_store.get("current_session_local_id", "")):
+			caption += " · aktuel"
+		_saved_picker.add_item(caption)
+		var item_index := _saved_picker.item_count - 1
+		_saved_picker.set_item_metadata(item_index, local_id)
+		if local_id == selected_id:
+			_saved_picker.select(item_index)
+
+
+func _resume_selected_session() -> void:
+	if _operation_in_progress or not _backend_ready or _saved_picker == null or _saved_picker.selected < 0:
+		return
+	var local_id := str(_saved_picker.get_item_metadata(_saved_picker.selected))
+	if local_id.is_empty():
+		return
+	if local_id != str(_store.get("current_session_local_id", "")):
+		_store["current_session_local_id"] = local_id
+		_session_snapshot = {}
+		_opening = {}
+		_turns = []
+		_session_completed = false
+		_composer.text = ""
+		_save_store()
+		_update_issue_board()
+		_render_transcript()
+	await _resume_saved_session()
 
 
 func _resume_saved_session() -> void:
@@ -1006,6 +1351,12 @@ func _restore_session(record: Dictionary) -> void:
 	_opening = initialization_data.get("opening", {}) if initialization_data.get("opening") is Dictionary else {}
 	_turns = turns_response.get("data", {}).get("turns", [])
 	_session_completed = _session_snapshot.get("state", {}).get("completion_status") == "complete"
+	var saved_pending: Variant = record.get("pending_turn", {})
+	_composer.text = (
+		_reflection_text(saved_pending.get("text"))
+		if saved_pending is Dictionary and not saved_pending.is_empty()
+		else str(record.get("draft", ""))
+	)
 	_update_briefing_labels()
 	_render_transcript()
 	_update_session_label()
@@ -1142,16 +1493,8 @@ func _resume_pending_turn(record: Dictionary, server_pending: Variant) -> void:
 	if pending_turn is Dictionary and not pending_turn.is_empty():
 		_composer.text = str(pending_turn.get("text", ""))
 		var expected := int(pending_turn.get("expected_turn", -1))
-		if _current_turn_number != expected:
-			if _current_turn_number > expected:
-				_rebase_pending_turn(record)
-				_save_store()
-				_set_status(
-					"Sessionen har ændret sig. Dit gemte indlæg er bevaret; kontrollér det, og send igen.",
-					"error"
-				)
-			else:
-				_set_status("Det gemte indlæg venter på den tilsvarende tur i sessionen.", "error")
+		if bool(record.get("pending_needs_review", false)) or _current_turn_number != expected:
+			_mark_pending_review(record)
 			_operation_in_progress = false
 			_update_controls()
 			return
@@ -1190,6 +1533,9 @@ func _submit_turn() -> void:
 		return
 
 	var pending: Dictionary = record.get("pending_turn", {})
+	if bool(record.get("pending_needs_review", false)):
+		_set_status("Gennemgå det gemte indlæg, før du sender igen.", "error")
+		return
 	if not pending.is_empty():
 		if str(pending.get("text", "")) != text_value:
 			_set_status(
@@ -1249,14 +1595,8 @@ func _send_saved_turn(record: Dictionary, pending: Dictionary) -> void:
 		):
 			var refreshed := await _refresh_authoritative_state(record, false)
 			if refreshed:
-				_rebase_pending_turn(record)
-				record["pending_request_id"] = ""
-				record["pending_request_is_external"] = false
-				record["external_request_retryable"] = false
-				_save_store()
-				_composer.text = str(pending.get("text", ""))
+				_mark_pending_review(record)
 				_set_actor_talking(false)
-				_set_status("Sessionen er opdateret. Dit indlæg er bevaret; kontrollér det, og send igen.", "error")
 			_operation_in_progress = false
 			_update_controls()
 			return
@@ -1545,16 +1885,7 @@ func _request_reflection() -> void:
 	if record.is_empty():
 		return
 	var saved_reflection: Variant = record.get("reflection", {})
-	var saved_summary := (
-		_reflection_text(saved_reflection.get("summary"))
-		if saved_reflection is Dictionary
-		else ""
-	)
-	if (
-		saved_reflection is Dictionary
-		and str(saved_reflection.get("status", "")) == "ready"
-		and not saved_summary.is_empty()
-	):
+	if _is_current_reflection(saved_reflection):
 		_reflection_retry_pending = false
 		_reflection_failed_permanently = false
 		_reflection_result = saved_reflection
@@ -1606,11 +1937,7 @@ func _request_reflection() -> void:
 		if reflection_data is Dictionary
 		else ""
 	)
-	if (
-		not reflection_data is Dictionary
-		or str(reflection_data.get("status", "")) != "ready"
-		or reflection_summary.is_empty()
-	):
+	if not _is_current_reflection(reflection_data) or reflection_summary.is_empty():
 		_reflection_retry_pending = true
 		_reflection_failed_permanently = false
 		_reflection_loading = false
@@ -1637,6 +1964,15 @@ func _request_reflection() -> void:
 	_update_controls()
 	if is_inside_tree():
 		call_deferred("_scroll_results_to_end")
+
+
+func _is_current_reflection(value: Variant) -> bool:
+	return (
+		value is Dictionary
+		and int(value.get("schema_version", 0)) == 2
+		and str(value.get("status", "")) == "ready"
+		and not _reflection_text(value.get("summary")).is_empty()
+	)
 
 
 func _reflection_text(value: Variant) -> String:
@@ -1716,20 +2052,21 @@ func _render_transcript() -> void:
 		child.queue_free()
 
 	if _opening.is_empty():
-		_add_message(
-			"VENTER PÅ ÅBNING",
-			"Sessionen er oprettet. Backendens initialiseringsjob skal gøre åbningen klar.",
-			"system"
-		)
+		if _current_record().is_empty():
+			_add_message("Før du starter", "Start en forhandling for at læse oplægget og tale med delegationerne.", "system")
+		else:
+			_add_message("Åbningen mangler", "Genoptag forhandlingen for at hente den seneste status.", "system")
 	else:
-		var opening_title := str(_opening.get("title", "Åbning"))
-		var opening_text := str(_opening.get("scene", ""))
-		var tension := str(_opening.get("immediate_tension", ""))
+		var opening_title := _reflection_text(_opening.get("title"))
+		if opening_title.is_empty():
+			opening_title = "Åbning"
+		var opening_text := _reflection_text(_opening.get("scene"))
+		var tension := _reflection_text(_opening.get("immediate_tension"))
 		_add_message("ÅBNING · " + opening_title, opening_text, "system")
 		if not tension.is_empty():
 			_add_message("SITUATION", tension, "system")
-		var disclaimer := str(
-			_scenario.get("historical_context", {}).get("counterfactual_disclaimer", "")
+		var disclaimer := _reflection_text(
+			_scenario.get("historical_context", {}).get("counterfactual_disclaimer")
 		)
 		if not disclaimer.is_empty():
 			_add_message("KILDESTATUS", disclaimer, "system")
@@ -1737,15 +2074,15 @@ func _render_transcript() -> void:
 	if _turns.is_empty() and not _opening.is_empty():
 		_add_message(
 			"KLAR TIL FORHANDLING",
-			str(_opening.get("player_prompt", "Skriv dit første indlæg, når du er klar.")),
+			_reflection_text(_opening.get("player_prompt")) if not _reflection_text(_opening.get("player_prompt")).is_empty() else "Skriv dit første indlæg, når du er klar.",
 			"system"
 		)
 
 	for turn in _turns:
 		if not (turn is Dictionary):
 			continue
-		var player_text := str(turn.get("player_text", ""))
-		var reply := str(turn.get("reply", ""))
+		var player_text := _reflection_text(turn.get("player_text"))
+		var reply := _reflection_text(turn.get("reply"))
 		if not player_text.is_empty():
 			_add_message("DIG", player_text, "player")
 		var dialogue: Variant = turn.get("dialogue", [])
@@ -1756,7 +2093,7 @@ func _render_transcript() -> void:
 				var actor_id := str(line.get("actor_id", "")).strip_edges()
 				if _delegate_players.has(actor_id):
 					_active_delegate_id = actor_id
-				var dialogue_text := str(line.get("text", "")).strip_edges()
+				var dialogue_text := _reflection_text(line.get("text"))
 				if not actor_id.is_empty() and not dialogue_text.is_empty():
 					_add_message(
 						_actor_display_name(actor_id) + " · SIMULERET",
@@ -1765,14 +2102,14 @@ func _render_transcript() -> void:
 					)
 		if not reply.is_empty():
 			_add_message("FORTÆLLER · SIMULERET", reply, "response")
-		var outcome := str(turn.get("outcome_summary", ""))
+		var outcome := _reflection_text(turn.get("outcome_summary"))
 		if not outcome.is_empty():
 			_add_message("UDVIKLING", outcome, "system")
 
 		var assessment: Variant = turn.get("negotiation_assessment", {})
 		if assessment is Dictionary:
-			var consequence := str(assessment.get("consequence", "")).strip_edges()
-			var disagreement := str(assessment.get("remaining_disagreement", "")).strip_edges()
+			var consequence := _reflection_text(assessment.get("consequence"))
+			var disagreement := _reflection_text(assessment.get("remaining_disagreement"))
 			var status_text := "Konsekvens: %s" % consequence if not consequence.is_empty() else ""
 			if not disagreement.is_empty():
 				if not status_text.is_empty():
@@ -1805,7 +2142,7 @@ func _render_transcript() -> void:
 					if str(update.get("action_type", "proposal")) == "discussion"
 					else "Rådgiverens forslag (ikke bindende): "
 				)
-				update_lines.append(update_prefix + str(update.get("recommendation", "")))
+				update_lines.append(update_prefix + _reflection_text(update.get("recommendation")))
 				var responses: Variant = update.get("responses", [])
 				if responses is Array:
 					for response_value in responses:
@@ -1824,9 +2161,9 @@ func _render_transcript() -> void:
 								response_stance = "afviser"
 							"defer":
 								response_stance = "afventer"
-						var response_text := "%s · %s" % [response_stance, str(response.get("position", ""))]
-						if not str(response.get("counteroffer", "")).is_empty():
-							response_text += " · Modforslag: " + str(response.get("counteroffer", ""))
+						var response_text := "%s · %s" % [response_stance, _reflection_text(response.get("position"))]
+						if not _reflection_text(response.get("counteroffer")).is_empty():
+							response_text += " · Modforslag: " + _reflection_text(response.get("counteroffer"))
 						update_lines.append(response_name + ": " + response_text)
 				update_lines.append("Status: " + status_label)
 				_add_message("PUNKT · " + issue_title, "\n".join(update_lines), "system")
@@ -1837,20 +2174,20 @@ func _render_transcript() -> void:
 		var latest: Dictionary = _turns[_turns.size() - 1]
 		var next_prompt: Variant = latest.get("next_player_prompt")
 		_next_prompt_label.text = (
-			str(next_prompt).strip_edges()
+			_clip_board_text(str(next_prompt).strip_edges(), 170)
 			if next_prompt is String and not str(next_prompt).strip_edges().is_empty()
 			else "Du kan fortsætte forhandlingen med et nyt indlæg."
 		)
 	elif not _opening.is_empty():
-		_next_prompt_label.text = str(
-			_opening.get("player_goal", "Skriv et indlæg for at fortsætte.")
-		)
+		var goal := _reflection_text(_opening.get("player_goal"))
+		_next_prompt_label.text = _clip_board_text(goal, 170) if not goal.is_empty() else "Skriv et indlæg for at fortsætte."
 	else:
 		_next_prompt_label.text = "Åbningen vises her, når backendens initialiseringsjob er færdigt."
 
 	_update_session_label()
 	if _composer_row != null:
 		_composer_row.visible = not _session_completed
+	_update_camera()
 	_render_results()
 	_update_controls()
 	if is_inside_tree():
@@ -1858,37 +2195,18 @@ func _render_transcript() -> void:
 
 
 func _add_message(speaker: String, message: String, tone: String) -> void:
-	var card_color := Color(0.10, 0.12, 0.13, 0.90)
-	var line_color := Color(0.34, 0.36, 0.34, 1.0)
-	if tone == "player":
-		card_color = Color(0.13, 0.14, 0.12, 0.94)
-		line_color = Color(0.58, 0.48, 0.29, 1.0)
-	elif tone == "response":
-		card_color = Color(0.09, 0.12, 0.12, 0.94)
-		line_color = Color(0.28, 0.49, 0.39, 1.0)
-	elif tone == "system":
-		card_color = Color(0.10, 0.105, 0.10, 0.88)
-		line_color = Color(0.45, 0.39, 0.27, 1.0)
-
-	var card := _make_panel(card_color, line_color)
-	var accent_style := _make_style(card_color, line_color, 10)
-	accent_style.border_width_left = 3
-	card.add_theme_stylebox_override("panel", accent_style)
-	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 12)
-	margin.add_theme_constant_override("margin_top", 9)
-	margin.add_theme_constant_override("margin_right", 12)
-	margin.add_theme_constant_override("margin_bottom", 9)
-	card.add_child(margin)
-	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", 5)
-	margin.add_child(column)
-	column.add_child(_make_label(speaker, 11, COLOR_GOLD, true))
-	var body := _make_label(message, 14, COLOR_TEXT)
-	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	column.add_child(body)
-	_transcript_column.add_child(card)
-
+	if message.strip_edges().is_empty():
+		return
+	var block := VBoxContainer.new()
+	block.add_theme_constant_override("separation", 3)
+	block.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var speaker_color := COLOR_GOLD if tone == "player" else COLOR_MUTED
+	if tone == "response":
+		speaker_color = COLOR_GREEN
+	block.add_child(_make_label(speaker, 12, speaker_color, true))
+	block.add_child(_make_label(message, 16, COLOR_TEXT))
+	_transcript_column.add_child(block)
+	_transcript_column.add_child(_make_separator())
 
 func _render_results() -> void:
 	if _results_panel == null or _results_content == null:
@@ -1903,14 +2221,10 @@ func _render_results() -> void:
 	var record := _current_record()
 	var cached_reflection: Variant = record.get("reflection", {})
 	var reflection := _reflection_result
-	if (
-		cached_reflection is Dictionary
-		and str(cached_reflection.get("status", "")) == "ready"
-		and not _reflection_text(cached_reflection.get("summary")).is_empty()
-	):
+	if _is_current_reflection(cached_reflection):
 		reflection = cached_reflection
 		_reflection_result = cached_reflection
-	var is_ready := str(reflection.get("status", "")) == "ready"
+	var is_ready := _is_current_reflection(reflection)
 	if _reflection_loading:
 		_results_status_label.text = "AFSLUTTET · HENTER REFLEKSION …"
 	elif not _reflection_error.is_empty():
@@ -2081,7 +2395,7 @@ func _add_result_section(heading: String, body: String) -> void:
 func _scroll_results_to_end() -> void:
 	await get_tree().process_frame
 	if _results_scroll != null:
-		_results_scroll.scroll_vertical = int(_results_scroll.get_v_scroll_bar().max_value)
+		_results_scroll.scroll_vertical = 0
 
 
 func _scroll_transcript_to_end() -> void:
@@ -2113,115 +2427,89 @@ func _update_issue_board() -> void:
 	for child in _issue_board_container.get_children():
 		_issue_board_container.remove_child(child)
 		child.queue_free()
-
 	var session_state: Variant = _session_snapshot.get("state", {})
-	var issue_list: Variant = (
-		session_state.get("negotiation_issues", [])
-		if session_state is Dictionary
-		else []
-	)
-	if not issue_list is Array or issue_list.is_empty():
-		issue_list = _scenario.get("negotiation_issues", [])
-	if not issue_list is Array or issue_list.is_empty():
-		_issue_board_container.add_child(
-			_make_label("Forhandlingspunkterne vises, når scenariet er indlæst.", 11, COLOR_MUTED)
-		)
+	var issues: Variant = session_state.get("negotiation_issues", []) if session_state is Dictionary else []
+	if not issues is Array or issues.is_empty():
+		issues = _scenario.get("negotiation_issues", [])
+	if not issues is Array or issues.is_empty():
+		_issue_board_container.add_child(_make_label("Punkterne vises, når scenariet er indlæst.", 14, COLOR_MUTED))
+		_update_starter_issues()
 		return
-
-	for issue_value in issue_list:
+	for issue_value in issues:
 		if not issue_value is Dictionary:
 			continue
-		var issue: Dictionary = issue_value
-		var status := str(issue.get("status", "open"))
-		var status_text := "ÅBEN"
+		var issue: Dictionary = _resolved_issue(issue_value)
+		var issue_id := _reflection_text(issue.get("id"))
+		var title := _reflection_text(issue.get("title"))
+		if title.is_empty():
+			title = issue_id if not issue_id.is_empty() else "Forhandlingspunkt"
+		var status := _reflection_text(issue.get("status"))
+		var status_text := "Åben"
 		var status_color := COLOR_MUTED
 		match status:
 			"proposed":
-				status_text = "FORESLÅET"
+				status_text = "Foreslået"
 				status_color = COLOR_AMBER
 			"contested":
-				status_text = "OMSTRIDT"
+				status_text = "Omstridt"
 				status_color = COLOR_RED
 			"agreed":
-				status_text = "FORELØBIG ENIGHED"
+				status_text = "Foreløbig enighed"
 				status_color = COLOR_GREEN
-
-		var card := _make_panel(
-			Color(0.055, 0.065, 0.065, 0.92),
-			status_color.darkened(0.28)
+		var section := VBoxContainer.new()
+		section.add_theme_constant_override("separation", 4)
+		_issue_board_container.add_child(section)
+		section.add_child(_make_label(title, 16, COLOR_TEXT, true))
+		section.add_child(_make_label(status_text, 12, status_color))
+		var details := VBoxContainer.new()
+		details.add_theme_constant_override("separation", 4)
+		details.visible = bool(_expanded_issues.get(issue_id, false))
+		var toggle := _make_button("Skjul detaljer" if details.visible else "Vis detaljer", false)
+		toggle.toggle_mode = true
+		toggle.button_pressed = details.visible
+		toggle.toggled.connect(func(enabled: bool) -> void:
+			_expanded_issues[issue_id] = enabled
+			details.visible = enabled
+			toggle.text = "Skjul detaljer" if enabled else "Vis detaljer"
 		)
-		var margin := MarginContainer.new()
-		margin.add_theme_constant_override("margin_left", 9)
-		margin.add_theme_constant_override("margin_top", 7)
-		margin.add_theme_constant_override("margin_right", 9)
-		margin.add_theme_constant_override("margin_bottom", 7)
-		card.add_child(margin)
-		var column := VBoxContainer.new()
-		column.add_theme_constant_override("separation", 3)
-		margin.add_child(column)
-
-		var heading := HBoxContainer.new()
-		heading.add_theme_constant_override("separation", 5)
-		column.add_child(heading)
-		var title := _make_label(str(issue.get("title", "Forhandlingspunkt")), 12, COLOR_TEXT, true)
-		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		heading.add_child(title)
-		var badge := _make_label(status_text, 9, status_color, true)
-		badge.custom_minimum_size = Vector2(116, 0)
-		badge.autowrap_mode = TextServer.AUTOWRAP_OFF
-		badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		badge.size_flags_horizontal = Control.SIZE_SHRINK_END
-		heading.add_child(badge)
-
-		var recommendation := str(issue.get("current_recommendation", "")).strip_edges()
-		var action_type := str(issue.get("last_action_type", "none"))
-		if recommendation.is_empty():
-			recommendation = str(issue.get("baseline_disagreement", issue.get("description", "")))
+		section.add_child(toggle)
+		section.add_child(details)
+		var recommendation := _reflection_text(issue.get("current_recommendation"))
+		if not recommendation.is_empty():
+			var prefix := "Drøftelse" if _reflection_text(issue.get("last_action_type")) == "discussion" else "Rådgiverens forslag"
+			details.add_child(_make_label(prefix + "\n" + recommendation, 14, COLOR_TEXT))
 		else:
-			var update_prefix := "Drøftelse: " if action_type == "discussion" else "Rådgiverens forslag: "
-			recommendation = update_prefix + recommendation
-		column.add_child(_make_label(_clip_board_text(recommendation, 170), 10, COLOR_TEXT))
-
+			var description := _reflection_text(issue.get("description"))
+			if not description.is_empty():
+				details.add_child(_make_label(description, 14, COLOR_TEXT))
 		var responses: Variant = issue.get("responses", [])
 		if responses is Array:
-			for response_value in responses:
-				if not response_value is Dictionary:
+			for response in responses:
+				if not response is Dictionary:
 					continue
-				var response: Dictionary = response_value
-				var actor_id := str(response.get("actor_id", ""))
+				var actor_id := _reflection_text(response.get("actor_id"))
 				var actor_name := "Frankrig" if actor_id == "france" else "Kina" if actor_id == "china" else _actor_display_name(actor_id)
-				var stance := str(response.get("stance", "defer"))
-				var stance_label := "accepterer foreløbigt"
+				var stance := _reflection_text(response.get("stance"))
+				var stance_label := "Afventer"
 				match stance:
+					"accept":
+						stance_label = "Accepterer foreløbigt"
 					"counter":
-						stance_label = "modforslag"
+						stance_label = "Modforslag"
 					"reject":
-						stance_label = "afviser"
-					"defer":
-						stance_label = "afventer"
-				var response_text := str(response.get("position", "")).strip_edges()
-				if stance == "counter" and not str(response.get("counteroffer", "")).is_empty():
-					response_text += " · " + str(response.get("counteroffer", ""))
-				column.add_child(
-					_make_label(
-						_clip_board_text("%s %s: %s" % [actor_name, stance_label, response_text], 150),
-						10,
-					COLOR_MUTED
-					)
-				)
-
-		var consequence := str(issue.get("last_consequence", "")).strip_edges()
-		if not consequence.is_empty():
-			column.add_child(
-				_make_label("Følge: " + _clip_board_text(consequence, 110), 10, COLOR_MUTED)
-			)
-		var disagreement := str(issue.get("remaining_disagreement", "")).strip_edges()
-		if not disagreement.is_empty():
-			column.add_child(
-				_make_label("Uenighed: " + _clip_board_text(disagreement, 110), 10, COLOR_AMBER)
-			)
-		_issue_board_container.add_child(card)
-
+						stance_label = "Afviser"
+				var detail := _reflection_text(response.get("position"))
+				var counteroffer := _reflection_text(response.get("counteroffer"))
+				if not counteroffer.is_empty():
+					detail += "\n" + counteroffer
+				details.add_child(_make_label(actor_name + " · " + stance_label + "\n" + detail, 14, COLOR_MUTED))
+		for key in ["last_consequence", "remaining_disagreement"]:
+			var detail := _reflection_text(issue.get(key))
+			if not detail.is_empty():
+				var prefix := "Følge" if key == "last_consequence" else "Uenighed"
+				details.add_child(_make_label(prefix + "\n" + detail, 14, COLOR_MUTED))
+		_issue_board_container.add_child(_make_separator())
+	_update_starter_issues()
 
 func _clip_board_text(value: String, limit: int) -> String:
 	var text_value := value.strip_edges()
@@ -2231,25 +2519,30 @@ func _clip_board_text(value: String, limit: int) -> String:
 
 
 func _update_session_label() -> void:
+	var record := _current_record()
 	if _turn_status_label != null:
 		if _session_completed:
-			_turn_status_label.text = "FORHANDLINGEN ER AFSLUTTET"
-		elif not _opening.is_empty():
-			_turn_status_label.text = "RUNDE %02d · DIN TUR" % maxi(1, _current_turn_number + 1)
+			_turn_status_label.text = "Afsluttet"
+		elif _operation_in_progress:
+			_turn_status_label.text = "Afventer svar"
+		elif bool(record.get("pending_needs_review", false)):
+			_turn_status_label.text = "Kladde til gennemgang"
 		elif not _backend_ready:
-			_turn_status_label.text = "AFVENTER FORBINDELSE"
+			_turn_status_label.text = "Ingen forbindelse"
+		elif not _narrator_ready:
+			_turn_status_label.text = "Fortæller ikke klar"
+		elif not _opening.is_empty():
+			_turn_status_label.text = "Tur %d · din tur" % maxi(1, _current_turn_number + 1)
 		else:
-			_turn_status_label.text = "KLAR TIL AT STARTE"
-
-	var record := _current_record()
+			_turn_status_label.text = "Klar til start"
+	if _session_id_label == null:
+		return
 	if record.is_empty():
 		_session_id_label.text = "Ingen forhandling endnu"
-		return
-	var session_id := str(record.get("session_id", ""))
-	if session_id.is_empty():
+	elif str(record.get("session_id", "")).is_empty():
 		_session_id_label.text = "Opretter forhandling …"
 	else:
-		_session_id_label.text = "Tur %d" % _current_turn_number
+		_session_id_label.text = "Registrerede ture · %d" % _current_turn_number
 
 
 func _update_controls() -> void:
@@ -2261,58 +2554,68 @@ func _update_controls() -> void:
 	var record := _current_record()
 	var has_record := not record.is_empty()
 	var has_session := has_record and not str(record.get("session_id", "")).is_empty()
+	var pending: Variant = record.get("pending_turn", {})
+	var has_pending: bool = pending is Dictionary and not pending.is_empty()
+	var needs_review := bool(record.get("pending_needs_review", false))
+	var has_request := not str(record.get("pending_request_id", "")).is_empty()
+	var external_pending := bool(record.get("pending_request_is_external", false))
+	_refresh_saved_picker()
 	_resume_button.visible = has_record
 	_resume_button.disabled = _operation_in_progress or not _backend_ready
+	_saved_picker.visible = has_record
+	_saved_picker.disabled = _operation_in_progress or not _backend_ready
 	_new_session_button.disabled = (
-		_operation_in_progress
-		or not _backend_ready
-		or not _scenario_available
-		or (has_record and not has_session)
+		_operation_in_progress or not _backend_ready or not _scenario_available
+		or not _narrator_ready or (has_record and not has_session)
 	)
+	_new_session_button.text = "Ny forhandling" if has_session else "Start forhandling"
 	_retry_opening_button.disabled = _operation_in_progress or not _backend_ready
-	var external_retry_pending := (
-		bool(record.get("pending_request_is_external", false))
-		and bool(record.get("external_request_retryable", false))
-	)
 	_retry_turn_button.disabled = _operation_in_progress or not _backend_ready
+	var pending_completion: Variant = record.get("pending_completion", {})
+	var completion_pending: bool = pending_completion is Dictionary and not pending_completion.is_empty()
 	if _complete_button != null:
-		var pending_completion: Variant = record.get("pending_completion", {})
-		var completion_pending := false
-		if pending_completion is Dictionary:
-			completion_pending = not (pending_completion as Dictionary).is_empty()
-		_complete_button.text = "Prøv igen" if completion_pending else "Afslut forhandling"
+		_complete_button.text = "Prøv igen" if completion_pending else "Afslut"
 		_complete_button.disabled = (
-			_operation_in_progress
-			or not _backend_ready
-			or not has_session
-			or _opening.is_empty()
-			or _session_completed
-			or external_retry_pending
+			_operation_in_progress or not _backend_ready or not has_session
+			or _opening.is_empty() or _session_completed or has_pending or external_pending
 		)
 	if _composer_row != null:
-		_composer_row.visible = not _session_completed
+		_composer_row.visible = not _session_completed and not _opening.is_empty()
 	if _retry_reflection_button != null:
 		_retry_reflection_button.visible = (
 			_session_completed and _reflection_retry_pending and not _reflection_failed_permanently
 		)
 		_retry_reflection_button.disabled = _operation_in_progress or not _backend_ready
 	if _send_button != null:
+		_send_button.text = "Send igen" if has_pending and not has_request else "Send forslag"
 		_send_button.disabled = (
-			_operation_in_progress
-			or not _backend_ready
-			or not has_session
-			or _opening.is_empty()
-			or _session_completed
-			or external_retry_pending
+			_operation_in_progress or not _backend_ready or not has_session or _opening.is_empty()
+			or _session_completed or external_pending or has_request or needs_review
 		)
 	if _composer != null:
 		_composer.editable = (
-			_backend_ready
-			and has_session
-			and not _opening.is_empty()
-			and not _session_completed
-			and not external_retry_pending
+			_backend_ready and has_session and not _opening.is_empty() and not _session_completed
+			and not _operation_in_progress and not external_pending and not has_pending
 		)
+	if _session_action_button != null:
+		_session_action_button.visible = _session_completed or _opening.is_empty() or has_request
+		_session_action_button.text = (
+			"Ny forhandling" if _session_completed else
+			"Genoptag forhandling" if has_record else "Start forhandling"
+		)
+		_session_action_button.disabled = (
+			_operation_in_progress or not _backend_ready
+			or (not has_record or _session_completed) and (not _scenario_available or not _narrator_ready)
+		)
+	if _review_button != null:
+		_review_button.visible = needs_review and not _session_completed
+		_review_button.disabled = _operation_in_progress
+	_update_session_label()
+	if _starter_toggle != null:
+		_starter_toggle.visible = not _session_completed and not _opening.is_empty()
+		_starter_toggle.disabled = _composer == null or not _composer.editable
+		if _starter_toggle.disabled:
+			_starter_toggle.button_pressed = false
 
 
 func _set_busy(value: bool) -> void:
@@ -2330,6 +2633,12 @@ func _toggle_connection_details() -> void:
 
 
 func _set_status(message: String, state: String) -> void:
+	_last_notice = message
+	_last_notice_state = state
+	if _notice_label != null:
+		_notice_label.text = message
+		_notice_label.visible = state in ["error", "working"]
+		_notice_label.add_theme_color_override("font_color", COLOR_RED if state == "error" else COLOR_AMBER)
 	if _header_status == null:
 		return
 	var color := COLOR_MUTED
@@ -2366,15 +2675,55 @@ func _set_actor_talking(talking: bool) -> void:
 			player.play(clip, 0.25)
 
 
+func _mark_pending_review(record: Dictionary) -> void:
+	record["pending_needs_review"] = true
+	record["pending_request_id"] = ""
+	record["pending_request_is_external"] = false
+	record["external_request_retryable"] = false
+	var pending: Variant = record.get("pending_turn", {})
+	if pending is Dictionary:
+		_composer.text = str(pending.get("text", ""))
+	_save_store()
+	_set_status("Sessionen er ændret. Kontrollér historikken og gennemgå det gemte indlæg, før du sender igen.", "error")
+
+
+func _review_pending_turn() -> void:
+	var record := _current_record()
+	if record.is_empty() or not bool(record.get("pending_needs_review", false)):
+		return
+	_confirm_action(
+		"Gennemgå gemt indlæg",
+		"Indlægget kan allerede være med i historikken. Kontrollér samtalen først. Bevar derefter teksten som en redigerbar kladde.",
+		"Bevar som kladde",
+		_release_pending_draft
+	)
+
+
+func _release_pending_draft() -> void:
+	var record := _current_record()
+	var pending: Variant = record.get("pending_turn", {})
+	if pending is Dictionary:
+		_composer.text = str(pending.get("text", ""))
+	record["pending_turn"] = {}
+	record["pending_needs_review"] = false
+	record["draft"] = _composer.text
+	_save_store()
+	_set_status("Kladde bevaret. Kontrollér den, før du sender.", "ok")
+	_update_controls()
+	_composer.grab_focus()
+
+
 func _clear_pending_turn(record: Dictionary, clear_composer: bool) -> void:
 	record["pending_turn"] = {}
+	record["pending_needs_review"] = false
 	record["pending_request_id"] = ""
 	record["pending_request_is_external"] = false
 	record["external_request_retryable"] = false
 	_latest_turn_request_id = ""
-	_save_store()
 	if clear_composer and _composer != null:
 		_composer.text = ""
+		record["draft"] = ""
+	_save_store()
 
 
 func _finish_external_request(record: Dictionary) -> void:
@@ -2382,21 +2731,10 @@ func _finish_external_request(record: Dictionary) -> void:
 	record["pending_request_is_external"] = false
 	record["external_request_retryable"] = false
 	_latest_turn_request_id = ""
-	_rebase_pending_turn(record)
-	_save_store()
-
-
-func _rebase_pending_turn(record: Dictionary) -> void:
 	var pending: Variant = record.get("pending_turn", {})
-	if not (pending is Dictionary) or pending.is_empty():
-		return
-	var previous_expected := int(pending.get("expected_turn", -1))
-	if previous_expected != _current_turn_number:
-		pending["expected_turn"] = _current_turn_number
-		pending["client_turn_id"] = _make_uuid()
-		record["pending_turn"] = pending
-		if _composer != null:
-			_composer.text = str(pending.get("text", ""))
+	if pending is Dictionary and not pending.is_empty() and _current_turn_number != int(pending.get("expected_turn", -1)):
+		_mark_pending_review(record)
+	_save_store()
 
 
 func _current_record() -> Dictionary:
