@@ -1,5 +1,14 @@
 extends SceneTree
 
+class FakeApi extends Node:
+	func get_json(path: String, _capability: String) -> Dictionary:
+		if path.ends_with("/initialization"):
+			return {"ok": true, "data": {"opening": {"title": "Test"}}}
+		if path.ends_with("/turns"):
+			return {"ok": true, "data": {"turns": []}}
+		return {"ok": true, "data": {"turn_number": 2, "state": {"completion_status": "active"}}}
+
+
 var failures: PackedStringArray = []
 
 
@@ -8,6 +17,8 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	root.size = Vector2i(1280, 800)
+	await process_frame
 	var fixture_script: Script = load("res://tests/fixtures/pass2_ui_fixture.gd")
 	var client = fixture_script.new()
 	client.include_room = false
@@ -52,6 +63,15 @@ func _run() -> void:
 	client._release_pending_draft()
 	_expect(record["pending_turn"].is_empty() and client._composer.text == "Et gemt indlæg.", "Review returns the text to a draft without sending")
 	_expect(not client._send_button.disabled, "Reviewed draft may be submitted explicitly")
+
+	# A changed server turn is insufficient proof that our own request ran.
+	record["pending_turn"] = {"client_turn_id": "unconfirmed-id", "expected_turn": 1, "text": "Bevar kladden."}
+	client._api = FakeApi.new()
+	client.add_child(client._api)
+	var refreshed: bool = await client._refresh_authoritative_state(record)
+	_expect(refreshed and record["pending_turn"]["client_turn_id"] == "unconfirmed-id", "Refresh preserves unconfirmed submissions")
+	await client._resume_pending_turn(record, {})
+	_expect(record.get("pending_needs_review", false), "Advanced server turn requires explicit review")
 
 	client._confirm_new_session()
 	var dialogs: Array = client.get_children().filter(func(node: Node) -> bool: return node is ConfirmationDialog)

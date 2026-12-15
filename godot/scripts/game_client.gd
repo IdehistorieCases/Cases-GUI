@@ -333,7 +333,7 @@ func _apply_layout() -> void:
 	_points_button.visible = not _room_only
 	_points_button.text = "Samtale" if _compact_points else "Punkter"
 	_reading_button.visible = not _room_only
-	_reading_button.text = "Tilbage til rum" if _reading_focus else "Udvid tekst"
+	_reading_button.text = "Normal visning" if _reading_focus else "Udvid tekst"
 	_header_status.visible = viewport_size.x >= 970.0 and _font_scale <= 1.15
 	_connect_button.visible = viewport_size.x >= 1100.0 and _font_scale <= 1.15
 	_room_button.text = "Vis samtale" if _room_only else "Vis rum"
@@ -1607,7 +1607,7 @@ func _send_saved_turn(record: Dictionary, pending: Dictionary) -> void:
 			int(response.get("status", 0)) == 409
 			and str(response.get("error", "")).contains("Expected turn does not match session")
 		):
-			var refreshed := await _refresh_authoritative_state(record, false)
+			var refreshed := await _refresh_authoritative_state(record)
 			if refreshed:
 				_mark_pending_review(record)
 				_set_actor_talking(false)
@@ -1661,7 +1661,7 @@ func _poll_turn_request(
 		var data: Dictionary = response.get("data", {})
 		var status := str(data.get("status", ""))
 		if status == "completed":
-			var refreshed := await _refresh_authoritative_state(record, resolve_local_turn)
+			var refreshed := await _refresh_authoritative_state(record)
 			if not refreshed:
 				_operation_in_progress = false
 				_update_controls()
@@ -1850,7 +1850,7 @@ func _send_completion(record: Dictionary, pending: Dictionary) -> void:
 				await _poll_turn_request(record, conflicting_request_id, false)
 				return
 			if str(response.get("error", "")).contains("Expected turn does not match session"):
-				var refreshed := await _refresh_authoritative_state(record, false)
+				var refreshed := await _refresh_authoritative_state(record)
 				if refreshed and _session_completed:
 					record["pending_completion"] = {}
 					_save_store()
@@ -1873,7 +1873,7 @@ func _send_completion(record: Dictionary, pending: Dictionary) -> void:
 		_update_controls()
 		return
 
-	var refreshed := await _refresh_authoritative_state(record, false)
+	var refreshed := await _refresh_authoritative_state(record)
 	if not refreshed:
 		_set_status("Afslutningen blev gemt, men kunne ikke genindlæses. Genoptag sessionen for at kontrollere.", "error")
 		_operation_in_progress = false
@@ -1998,9 +1998,7 @@ func _reflection_text(value: Variant) -> String:
 	return normalized_text
 
 
-func _refresh_authoritative_state(
-	record: Dictionary, settle_local_pending: bool = true
-) -> bool:
+func _refresh_authoritative_state(record: Dictionary) -> bool:
 	var session_id := str(record.get("session_id", ""))
 	var capability := str(record.get("capability", ""))
 	var session_response: Dictionary = await _api.call(
@@ -2038,17 +2036,15 @@ func _refresh_authoritative_state(
 	_update_session_label()
 	_render_transcript()
 
-	var pending: Dictionary = record.get("pending_turn", {})
-	if (
-		settle_local_pending
-		and not pending.is_empty()
-		and _current_turn_number > int(pending.get("expected_turn", -1))
-	):
-		_clear_pending_turn(record, true)
+	# A newer turn alone cannot prove that the local submission was accepted.
+	# Only the matching completed request may clear its pending draft.
 	return true
 
 
 func _actor_display_name(actor_id: String) -> String:
+	var names := {"britain": "Storbritannien", "france": "Frankrig", "china": "Kina"}
+	if names.has(actor_id):
+		return names[actor_id]
 	for actor in _scenario.get("actors", []):
 		if actor is Dictionary and str(actor.get("id", "")) == actor_id:
 			return str(actor.get("name", actor_id))
@@ -2083,7 +2079,9 @@ func _render_transcript() -> void:
 			_scenario.get("historical_context", {}).get("counterfactual_disclaimer")
 		)
 		if not disclaimer.is_empty():
-			_add_message("KILDESTATUS", disclaimer, "system")
+			var source_note := VBoxContainer.new()
+			_add_message("Kildegrundlag", disclaimer, "system", source_note)
+			_add_collapsible_notes("Kildegrundlag", source_note)
 
 	if _turns.is_empty() and not _opening.is_empty():
 		_add_message(
@@ -2116,9 +2114,11 @@ func _render_transcript() -> void:
 					)
 		if not reply.is_empty():
 			_add_message("FORTÆLLER · SIMULERET", reply, "response")
+		var details := VBoxContainer.new()
+		details.add_theme_constant_override("separation", 6)
 		var outcome := _reflection_text(turn.get("outcome_summary"))
 		if not outcome.is_empty():
-			_add_message("UDVIKLING", outcome, "system")
+			_add_message("Udvikling", outcome, "system", details)
 
 		var assessment: Variant = turn.get("negotiation_assessment", {})
 		if assessment is Dictionary:
@@ -2130,7 +2130,7 @@ func _render_transcript() -> void:
 					status_text += "\n\n"
 				status_text += "Uenighed tilbage: " + disagreement
 			if not status_text.is_empty():
-				_add_message("FORHANDLINGSSTATUS · TUR %02d" % int(turn.get("turn_number", 0)), status_text, "system")
+				_add_message("Forhandlingsstatus", status_text, "system", details)
 
 		var issue_updates: Variant = turn.get("issue_updates", [])
 		if issue_updates is Array:
@@ -2180,7 +2180,11 @@ func _render_transcript() -> void:
 							response_text += " · Modforslag: " + _reflection_text(response.get("counteroffer"))
 						update_lines.append(response_name + ": " + response_text)
 				update_lines.append("Status: " + status_label)
-				_add_message("PUNKT · " + issue_title, "\n".join(update_lines), "system")
+				_add_message(issue_title, "\n".join(update_lines), "system", details)
+		if details.get_child_count() > 0:
+			_add_collapsible_notes("Noter til tur %02d" % int(turn.get("turn_number", 0)), details)
+		else:
+			details.free()
 
 	if _session_completed:
 		_next_prompt_label.text = "Forhandlingen er afsluttet. Se resultatet og refleksionen nedenfor."
@@ -2208,7 +2212,18 @@ func _render_transcript() -> void:
 		call_deferred("_scroll_transcript_to_end")
 
 
-func _add_message(speaker: String, message: String, tone: String) -> void:
+func _add_collapsible_notes(title: String, content: VBoxContainer) -> void:
+	var toggle := _make_button(title, false)
+	toggle.toggle_mode = true
+	content.visible = false
+	toggle.toggled.connect(func(open: bool) -> void: content.visible = open)
+	_transcript_column.add_child(toggle)
+	_transcript_column.add_child(content)
+
+
+func _add_message(
+	speaker: String, message: String, tone: String, target: VBoxContainer = null
+) -> void:
 	if message.strip_edges().is_empty():
 		return
 	var block := VBoxContainer.new()
@@ -2219,8 +2234,9 @@ func _add_message(speaker: String, message: String, tone: String) -> void:
 		speaker_color = COLOR_GREEN
 	block.add_child(_make_label(speaker, 12, speaker_color, true))
 	block.add_child(_make_label(message, 16, COLOR_TEXT))
-	_transcript_column.add_child(block)
-	_transcript_column.add_child(_make_separator())
+	var destination := target if target != null else _transcript_column
+	destination.add_child(block)
+	destination.add_child(_make_separator())
 
 func _render_results() -> void:
 	if _results_panel == null or _results_content == null:

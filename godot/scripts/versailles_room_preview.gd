@@ -3,7 +3,7 @@ extends Node3D
 
 const DEFAULT_CAMERA_POSITION := Vector3(2.4, 2.0, 3.0)
 const DEFAULT_CAMERA_ROTATION_DEGREES := Vector3(-5.0, 38.7, 0.0)
-const OVERVIEW_FOV := 78.0
+const OVERVIEW_FOV := 72.0
 const SPEAKER_FOV := 58.0
 const CAMERA_TRANSITION_SECONDS := 0.32
 const SEATING_PATH := "VersaillesRoom/Furniture/NegotiationSeating"
@@ -92,7 +92,7 @@ func _overview_frame() -> Transform3D:
 	var eye := _player_eye()
 	var room := get_node_or_null("VersaillesRoom") as Node3D
 	if eye != null and room != null:
-		var target := room.to_global(Vector3(0.0, 1.26, 0.0))
+		var target := room.to_global(Vector3(0.0, 1.05, 0.0))
 		return Transform3D(Basis.IDENTITY, eye.global_position).looking_at(target, Vector3.UP)
 	var local_frame := Transform3D(
 		Basis.from_euler(DEFAULT_CAMERA_ROTATION_DEGREES * (PI / 180.0)),
