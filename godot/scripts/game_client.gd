@@ -311,7 +311,7 @@ func _apply_layout() -> void:
 	# available from the same navigation on every screen size.
 	var top := maxf(header_height + 22.0, viewport_size.y * 0.43)
 	if _opening.is_empty() and not _operation_in_progress and not _compact_points:
-		top = maxf(top, viewport_size.y - 220.0 * _font_scale)
+		top = maxf(top, viewport_size.y - 280.0 * _font_scale)
 	if _reading_focus or _font_scale > 1.15:
 		top = header_height + 22.0
 	_hud_sidebar.anchor_left = 0.0
@@ -333,7 +333,7 @@ func _apply_layout() -> void:
 	_hud_conversation.offset_bottom = -margin
 	_hud_conversation.visible = not _room_only and not _compact_points
 	_points_button.visible = not _room_only
-	_points_button.text = "Samtale" if _compact_points else "Punkter"
+	_points_button.text = "Samtale" if _compact_points else "Spil og punkter"
 	_reading_button.visible = not _room_only
 	_reading_button.text = "Normal visning" if _reading_focus else "Udvid tekst"
 	_header_status.visible = viewport_size.x >= 970.0 and _font_scale <= 1.15
@@ -406,7 +406,7 @@ func _build_header() -> PanelContainer:
 	_header_status.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_header_status.size_flags_horizontal = Control.SIZE_SHRINK_END
 	row.add_child(_header_status)
-	_points_button = _make_button("Punkter", false)
+	_points_button = _make_button("Spil og punkter", false)
 	_points_button.pressed.connect(_toggle_points)
 	row.add_child(_points_button)
 	_reading_button = _make_button("Udvid tekst", false)
@@ -609,7 +609,7 @@ func _build_conversation() -> PanelContainer:
 
 	var heading := HBoxContainer.new()
 	column.add_child(heading)
-	var title := _make_label("Forhandlingen", 20, COLOR_TEXT, true)
+	var title := _make_label("Forhandlingen · simulation", 20, COLOR_TEXT, true)
 	heading.add_child(title)
 	_turn_status_label = _make_label("Klar til start", 14, COLOR_GOLD, true)
 	_turn_status_label.size_flags_horizontal = Control.SIZE_SHRINK_END
@@ -2119,7 +2119,7 @@ func _render_transcript() -> void:
 				var dialogue_text := _reflection_text(line.get("text"))
 				if not actor_id.is_empty() and not dialogue_text.is_empty():
 					_add_message(
-						_actor_display_name(actor_id) + " · SIMULERET",
+						_actor_display_name(actor_id),
 						dialogue_text,
 						"response"
 					)
@@ -2222,6 +2222,7 @@ func _render_transcript() -> void:
 
 func _add_collapsible_notes(title: String, content: VBoxContainer) -> void:
 	var toggle := _make_button(title, false)
+	toggle.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	toggle.toggle_mode = true
 	content.visible = false
 	toggle.toggled.connect(func(open: bool) -> void: content.visible = open)
