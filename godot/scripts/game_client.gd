@@ -119,6 +119,10 @@ var _compact_points := false
 var _room_only := false
 var _reading_focus := false
 var _speaker_view := false
+var _dialogue_playback_active := false
+var _dialogue_playback_lines: Array[Dictionary] = []
+var _dialogue_playback_index := -1
+var _dialogue_playback_ticket := 0
 var _reduced_motion := false
 var _font_scale := 1.0
 var _display_scale := 1.0
@@ -186,6 +190,7 @@ func _refresh_main_menu() -> void:
 func _show_main_menu() -> void:
 	if _main_menu == null or _operation_in_progress:
 		return
+	_stop_dialogue_playback()
 	_game_canvas.visible = false
 	_refresh_main_menu()
 	_main_menu.call("show_home")
@@ -465,7 +470,10 @@ func _apply_layout() -> void:
 	_connect_button.visible = view.x >= 1100.0 * ui_scale and _font_scale <= 1.15
 	_room_button.text = "Vis samtale" if _room_only else "Vis rum"
 	_speaker_button.visible = not _room_only and view.x >= 850.0 * ui_scale
-	_speaker_button.text = "Oversigt" if _speaker_view else "Vis taler"
+	if _dialogue_playback_active:
+		_speaker_button.text = "Næste replik" if _dialogue_playback_index + 1 < _dialogue_playback_lines.size() else "Tilbage til bordet"
+	else:
+		_speaker_button.text = "Oversigt" if _speaker_view else "Vis taler"
 	_composer_row.vertical = view.x < 700.0 * ui_scale
 	_composer.custom_minimum_size = Vector2(0, 60.0 * ui_scale)
 	_send_button.custom_minimum_size = Vector2(110.0 * ui_scale, 38.0 * ui_scale)
@@ -483,16 +491,19 @@ func _refresh_stage() -> void:
 	_stage.call("refresh", _scenario, _turns, _opening, player_actor, names)
 
 func _toggle_reading() -> void:
+	_stop_dialogue_playback()
 	_reading_focus = not _reading_focus
 	_apply_layout()
 
 
 func _toggle_points() -> void:
+	_stop_dialogue_playback()
 	_compact_points = not _compact_points
 	_apply_layout()
 
 
 func _toggle_room() -> void:
+	_stop_dialogue_playback()
 	_room_only = not _room_only
 	_compact_points = false
 	_speaker_view = false
@@ -502,6 +513,9 @@ func _toggle_room() -> void:
 
 
 func _toggle_speaker() -> void:
+	if _dialogue_playback_active:
+		_advance_dialogue_playback()
+		return
 	_speaker_view = not _speaker_view
 	_update_camera()
 	_apply_layout()
@@ -1813,6 +1827,7 @@ func _submit_turn() -> void:
 
 
 func _send_saved_turn(record: Dictionary, pending: Dictionary) -> void:
+	_stop_dialogue_playback()
 	var session_id := str(record.get("session_id", ""))
 	var capability := str(record.get("capability", ""))
 	var turn_id := str(pending.get("client_turn_id", ""))
@@ -1824,7 +1839,7 @@ func _send_saved_turn(record: Dictionary, pending: Dictionary) -> void:
 	}
 	var headers := {"Idempotency-Key": turn_id}
 	_set_status("Indlæg sendes til backend …", "working")
-	_set_actor_talking(true)
+	_set_actor_talking(false)
 
 	var response: Dictionary = await _api.call(
 		"post_json",
@@ -1920,6 +1935,13 @@ func _poll_turn_request(
 			_retry_turn_button.visible = false
 			_operation_in_progress = false
 			_update_controls()
+			if (
+				not _session_completed and resolve_local_turn and not _turns.is_empty()
+				and not (_reading_focus or _compact_points or _room_only)
+			):
+				var latest_turn: Variant = _turns.back()
+				if latest_turn is Dictionary:
+					_start_dialogue_playback(latest_turn.get("dialogue", []))
 			if _session_completed:
 				var pending_completion: Variant = record.get("pending_completion", {})
 				if pending_completion is Dictionary and not pending_completion.is_empty():
@@ -2031,7 +2053,7 @@ func _retry_turn() -> void:
 	record["external_request_retryable"] = false
 	_save_store()
 	_retry_turn_button.visible = false
-	_set_actor_talking(true)
+	_set_actor_talking(false)
 	await _poll_turn_request(record, _latest_turn_request_id, request_is_local)
 
 
@@ -2056,6 +2078,7 @@ func _complete_session() -> void:
 
 
 func _send_completion(record: Dictionary, pending: Dictionary) -> void:
+	_stop_dialogue_playback()
 	if not _operation_in_progress:
 		_operation_in_progress = true
 		_update_controls()
@@ -2359,7 +2382,6 @@ func _render_transcript() -> void:
 				if not (line is Dictionary):
 					continue
 				var actor_id := str(line.get("actor_id", "")).strip_edges()
-				_track_dialogue_speaker(actor_id)
 				var dialogue_text := _reflection_text(line.get("text"))
 				if not actor_id.is_empty() and not dialogue_text.is_empty():
 					_add_message(
@@ -2469,6 +2491,75 @@ func _render_transcript() -> void:
 	_apply_layout()
 	if is_inside_tree():
 		call_deferred("_scroll_transcript_to_end")
+
+
+## Present newly received lines in order. The camera remains at the player's seat.
+func _start_dialogue_playback(lines: Variant) -> void:
+	_stop_dialogue_playback()
+	if not lines is Array:
+		return
+	for line in lines:
+		if not line is Dictionary:
+			continue
+		var actor_id := str(line.get("actor_id", "")).strip_edges()
+		var text := _reflection_text(line.get("text"))
+		if actor_id != str(_player_role.get("actor_id", "britain")) and _delegate_players.has(actor_id) and not text.is_empty():
+			_dialogue_playback_lines.append({"actor_id": actor_id, "text": text})
+	if _dialogue_playback_lines.is_empty():
+		return
+	_dialogue_playback_active = true
+	_dialogue_playback_index = -1
+	_advance_dialogue_playback()
+
+
+func _advance_dialogue_playback() -> void:
+	if not _dialogue_playback_active:
+		return
+	_dialogue_playback_index += 1
+	if _dialogue_playback_index >= _dialogue_playback_lines.size():
+		_stop_dialogue_playback()
+		return
+	_dialogue_playback_ticket += 1
+	var line: Dictionary = _dialogue_playback_lines[_dialogue_playback_index]
+	var actor_id := str(line["actor_id"])
+	var text := str(line["text"])
+	_track_dialogue_speaker(actor_id)
+	_update_camera()
+	_set_actor_talking(true)
+	if _stage != null and _stage.has_method("set_dialogue_focus"):
+		_stage.call("set_dialogue_focus", actor_id, text)
+		_refresh_stage()
+	_apply_layout()
+	if is_inside_tree():
+		# Leave enough time to read each line, with a manual advance available.
+		var duration := clampf(float(text.split(" ", false).size()) / 3.0 + 1.5, 5.0, 20.0)
+		_schedule_dialogue_timer(_dialogue_playback_ticket, duration)
+
+
+func _schedule_dialogue_timer(ticket: int, duration: float) -> void:
+	await get_tree().create_timer(duration).timeout
+	_on_dialogue_timer(ticket)
+
+
+func _on_dialogue_timer(ticket: int) -> void:
+	if _dialogue_playback_active and ticket == _dialogue_playback_ticket:
+		_advance_dialogue_playback()
+
+
+func _stop_dialogue_playback() -> void:
+	if not _dialogue_playback_active:
+		return
+	_dialogue_playback_active = false
+	_dialogue_playback_ticket += 1
+	_dialogue_playback_lines.clear()
+	_dialogue_playback_index = -1
+	_set_actor_talking(false)
+	_speaker_view = false
+	_update_camera()
+	if _stage != null and _stage.has_method("set_dialogue_focus"):
+		_stage.call("set_dialogue_focus", "", "")
+		_refresh_stage()
+	_apply_layout()
 
 
 func _track_dialogue_speaker(actor_id: String) -> void:

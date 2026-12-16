@@ -51,6 +51,26 @@ func _run() -> void:
 		_expect(camera.global_position.is_equal_approx(eye.global_position), "Player dialogue keeps the camera at the player eye")
 		client.call("_track_dialogue_speaker", "unknown")
 		_expect(not client.get("_speaker_view"), "Unknown dialogue actors do not redirect the camera")
+	_expect(client.has_method("_start_dialogue_playback"), "Dialogue playback is available")
+	if client.has_method("_start_dialogue_playback"):
+		client.call("_start_dialogue_playback", [
+			{"actor_id": "france", "text": "Frankrig taler."},
+			{"actor_id": "britain", "text": "Spilleren taler."},
+			{"actor_id": "unknown", "text": "Ukendt."},
+			{"actor_id": "china", "text": "Kina taler."},
+		])
+		_expect(client.get("_dialogue_playback_active"), "Dialogue playback starts")
+		_expect(client.get("_active_delegate_id") == "france", "The first line focuses France")
+		_expect(_camera_faces_seat(room, 1), "The first line points the camera at France")
+		var old_ticket: int = client.get("_dialogue_playback_ticket")
+		client.call("_advance_dialogue_playback")
+		_expect(client.get("_active_delegate_id") == "china", "The next valid line focuses China")
+		_expect(_camera_faces_seat(room, 2), "The next line points the camera at China")
+		client.call("_on_dialogue_timer", old_ticket)
+		_expect(client.get("_active_delegate_id") == "china", "A stale timer cannot change the speaker")
+		client.call("_advance_dialogue_playback")
+		_expect(not client.get("_dialogue_playback_active"), "Playback ends after the final line")
+		_expect(not client.get("_speaker_view"), "Playback returns to the player overview")
 	client.free()
 	room.queue_free()
 	await process_frame

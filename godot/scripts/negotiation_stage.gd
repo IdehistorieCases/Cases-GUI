@@ -27,6 +27,13 @@ var _header_bottom := 0.0
 var _scale := 1.0
 var _left_id := ""
 var _right_id := ""
+var _focused_actor_id := ""
+var _focused_text := ""
+
+
+func set_dialogue_focus(actor_id: String, text: String) -> void:
+    _focused_actor_id = actor_id
+    _focused_text = text
 
 func _ready() -> void:
     mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -190,6 +197,9 @@ func _set_delegate(panel: PanelContainer, title: Label, body: Label, flag: HBoxC
                     if not text.is_empty():
                         parts.append(text)
             dialogue = "\n\n".join(parts)
+    if id == _focused_actor_id and not _focused_text.is_empty():
+        title.text += " · taler"
+        dialogue = _focused_text
     body.text = dialogue if not dialogue.is_empty() else "Afventer svar fra delegationen."
     var scroll := body.get_parent() as ScrollContainer
     if scroll != null:
