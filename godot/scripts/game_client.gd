@@ -1336,6 +1336,9 @@ func _update_scenario_labels() -> void:
 		if is_versailles
 		else str(metadata.get("summary", "Samtalerne tager udgangspunkt i fredsforhandlingerne i Paris."))
 	)
+	var overview := _learning_briefing_body("briefing_overview")
+	if is_versailles and not overview.is_empty():
+		_scenario_summary_label.text = overview.get_slice("\n\n", 0).strip_edges()
 	_player_role = {}
 	var roles: Array = _scenario.get("roles", [])
 	for role in roles:
@@ -2768,7 +2771,7 @@ func _update_issue_board() -> void:
 		if not recommendation.is_empty():
 			var prefix := "Drøftelse" if _reflection_text(issue.get("last_action_type")) == "discussion" else "Rådgiverens forslag"
 			details.add_child(_make_label(prefix + "\n" + recommendation, 14, COLOR_TEXT))
-		else:
+		elif briefing.is_empty():
 			var description := _reflection_text(issue.get("description"))
 			if not description.is_empty():
 				details.add_child(_make_label(description, 14, COLOR_TEXT))

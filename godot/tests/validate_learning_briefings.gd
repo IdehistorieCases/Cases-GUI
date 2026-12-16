@@ -13,7 +13,7 @@ func _run() -> void:
 	client.set("_scenario", {
 		"learning_briefings": [
 			{"key": "briefing_overview", "role_ids": ["british_adviser"],
-				"body": "Paris, 1919\nLæs baggrunden.\nhttps://history.state.gov/example"},
+			"body": "Paris, 1919\nLæs baggrunden.\n\nhttps://history.state.gov/example"},
 			{"key": "briefing_shandong", "role_ids": ["british_adviser"],
 				"body": "Kina ønsker at få rettighederne tilbage."},
 			{"key": "private_note", "role_ids": ["another_role"], "body": "Privat"},
@@ -21,6 +21,7 @@ func _run() -> void:
 		"negotiation_issues": [{"id": "shandong", "title": "Shandong", "description": "Hvem høres?"}],
 	})
 	client.set("_opening", {"title": "Åbning", "scene": "Ved bordet."})
+	client.call("_update_scenario_labels")
 	client.call("_render_transcript")
 	client.call("_update_issue_board")
 	_expect(client.call("_learning_briefing_body", "private_note") == "", "Private notes stay hidden")
@@ -29,8 +30,13 @@ func _run() -> void:
 	_expect(labels.has("Paris, 1919\nLæs baggrunden."), "Source URL is not shown as body text")
 	_expect(labels.has("HISTORISK BAGGRUND"), "Issue details contain historical context")
 	_expect(labels.has("Kina ønsker at få rettighederne tilbage."), "Issue briefing is displayed")
+	_expect(not _label_texts(client.get("_issue_board_container")).has("Hvem høres?"), "Briefings replace duplicate issue descriptions")
+	_expect(client.get("_scenario_summary_label").text == "Paris, 1919\nLæs baggrunden.", "Overview appears on the issue board")
 	_expect(client.call("_is_learning_source", "https://history.state.gov/example"), "Historical source is allowed")
 	_expect(not client.call("_is_learning_source", "https://history.state.gov.example.org/"), "Untrusted links are rejected")
+	client.set("_scenario", {"negotiation_issues": [{"id": "shandong", "title": "Shandong", "description": "Hvem høres?"}]})
+	client.call("_update_issue_board")
+	_expect(_label_texts(client.get("_issue_board_container")).has("Hvem høres?"), "Older scenarios retain issue descriptions")
 	client.free()
 	if failures.is_empty():
 		print("LEARNING BRIEFING TESTS PASS")
