@@ -226,8 +226,8 @@ func _render() -> void:
         0:
             _kicker.text = "SPILPRÆSENTATION     /     1 AF 3"
             _title.text = "Paris, 1919"
-            _body.text = "Freden efter verdenskrigen skal forhandles. Ved bordet mødes delegationer med forskellige interesser."
-            _detail.text = "Scenarie  ·  " + title + "\nForløbet i spillet er en simulation af forhandlingerne."
+            _body.text = "Freden efter verdenskrigen skal forhandles. Hvordan skal Frankrig sikres, hvem skal betale for skaderne, og hvem får indflydelse på Shandong?"
+            _detail.text = "Scenarie  ·  " + title + "\nDu kan afprøve forslag og følge delegationernes modkrav. Dialogen er simuleret."
             _primary.text = "Næste · Din rolle"
         1:
             _kicker.text = "SPILPRÆSENTATION     /     2 AF 3"

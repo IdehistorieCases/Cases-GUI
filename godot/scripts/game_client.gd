@@ -11,7 +11,8 @@ const BRITISH_DELEGATE: PackedScene = preload("res://assets/characters/cases_sui
 const FRENCH_DELEGATE: PackedScene = preload("res://assets/characters/cases_suited_negotiator_senior_mediator.glb")
 const CHINESE_DELEGATE: PackedScene = preload("res://assets/characters/cases_suited_negotiator_scholarly_delegate.glb")
 const SCENARIO_SLUG := "versailles-1919"
-const PINNED_SCENARIO_VERSION := "3.1-negotiation-ai"
+const PINNED_SCENARIO_VERSION := "3.3-learning-ai"
+const PREVIOUS_SCENARIO_VERSION := "3.1-negotiation-ai"
 const PLAYER_ROLE_ID := "british_adviser"
 const NARRATOR_ID := "gpt6_luna_high"
 const SESSION_STORE_PATH := "user://cases_sessions.json"
@@ -39,6 +40,7 @@ var _store: Dictionary = {"sessions": [], "current_session_local_id": "", "base_
 var _session_store_path := SESSION_STORE_PATH
 var _api_base_url := DEFAULT_BACKEND_URL
 var _scenario: Dictionary = {}
+var _active_scenario: Dictionary = {}
 var _player_role: Dictionary = {}
 var _opening: Dictionary = {}
 var _turns: Array = []
@@ -955,6 +957,54 @@ func _update_starter_context(index: int) -> void:
 	_starter_context.text = _clip_board_text(description, 180)
 
 
+func _learning_briefing_body(key: String) -> String:
+	var briefings: Variant = _scenario.get("learning_briefings", [])
+	if not briefings is Array:
+		return ""
+	for briefing in briefings:
+		if not briefing is Dictionary or str(briefing.get("key", "")) != key:
+			continue
+		var roles: Variant = briefing.get("role_ids", [])
+		if roles is Array and roles.has(PLAYER_ROLE_ID):
+			return _reflection_text(briefing.get("body"))
+	return ""
+
+
+func _briefing_text(body: String) -> String:
+	var lines := PackedStringArray()
+	for line in body.split("\n"):
+		if not line.strip_edges().begins_with("https://"):
+			lines.append(line)
+	return "\n".join(lines).strip_edges()
+
+
+func _is_learning_source(url: String) -> bool:
+	return url.begins_with("https://history.state.gov/") or url.begins_with("https://www.archives.gov/")
+
+
+func _add_briefing_links(parent: VBoxContainer, body: String) -> bool:
+	var added := false
+	for line in body.split("\n"):
+		var url := line.strip_edges()
+		if not _is_learning_source(url):
+			continue
+		var link := _make_button("Læs historisk kilde (engelsk)", false)
+		link.tooltip_text = url
+		link.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		link.pressed.connect(_open_learning_source.bind(url))
+		parent.add_child(link)
+		added = true
+	return added
+
+
+func _open_learning_source(url: String) -> void:
+	if not _is_learning_source(url):
+		return
+	if OS.shell_open(url) != OK:
+		DisplayServer.clipboard_set(url)
+		_set_status("Kildelinket er kopieret til udklipsholderen.", "ok")
+
+
 func _insert_starter() -> void:
 	var index := _issue_picker.selected
 	if index < 0 or index >= _starter_issues.size() or not _composer.editable:
@@ -971,16 +1021,25 @@ func _insert_starter() -> void:
 			starter = "Jeg foreslår, at vi undersøger en ændring af %s. Hvilken omkostning ser I?" % title
 		2:
 			starter = "Kan vi finde et kompromis om %s, hvis begge delegationer får deres vigtigste hensyn belyst?" % title
-	if _starter_picker.selected == 1:
-		match str(issue.get("id", "")):
-			"french_security":
-				starter = "Jeg anbefaler en tidsbegrænset garanti, fordi …"
-			"reparations":
-				starter = "Jeg foreslår en betalingsplan for erstatningen, så …"
-			"shandong":
-				starter = "Jeg anbefaler, at Kina bliver hørt om Shandong, før …"
-	if str(issue.get("id", "")) == "shandong" and _starter_picker.selected == 0:
-		starter = "Hvordan kan Kina blive hørt om Shandong, før der gives en anbefaling?"
+	match str(issue.get("id", "")):
+		"french_security":
+			starter = [
+				"Hvem skal kontrollere garantien ved Rhinen, og hvornår bør den vurderes igen?",
+				"Jeg anbefaler en tidsbegrænset garanti med fælles kontrol, fordi …",
+				"Kan en kortere garanti med fælles kontrol give Frankrig tilstrækkelig tryghed?"
+			][_starter_picker.selected]
+		"reparations":
+			starter = [
+				"Hvilke skader bør dækkes først, og hvordan vurderer vi betalingsevnen?",
+				"Jeg foreslår en betalingsplan for erstatningen, så …",
+				"Kan en første betaling til genopbygning følges af en senere vurdering?"
+			][_starter_picker.selected]
+		"shandong":
+			starter = [
+				"Hvordan kan Kina blive hørt om Shandong, før der gives en anbefaling?",
+				"Jeg anbefaler, at Kina fremlægger sit krav om Shandong, fordi …",
+				"Kan vi høre både Kina og Japan om rettighederne, før vi anbefaler en løsning?"
+			][_starter_picker.selected]
 	if not _composer.text.strip_edges().is_empty():
 		_composer.text += "\n\n"
 	_composer.text += starter
@@ -1211,6 +1270,7 @@ func _connect_backend() -> void:
 		)
 		_set_busy(false)
 		return
+	_active_scenario = _scenario
 	_scenario_available = not _scenario.is_empty()
 	_update_scenario_labels()
 	_update_issue_board()
@@ -1304,6 +1364,9 @@ func _start_new_session() -> void:
 	if not _current_record().is_empty() and str(_current_record().get("session_id", "")).is_empty():
 		_set_status("Genoptag først den igangværende oprettelse.", "error")
 		return
+	if not _active_scenario.is_empty():
+		_scenario = _active_scenario
+		_update_scenario_labels()
 
 	_session_completed = false
 	_reflection_retry_pending = false
@@ -1315,6 +1378,7 @@ func _start_new_session() -> void:
 		"local_id": _make_uuid(),
 		"session_id": "",
 		"scenario": SCENARIO_SLUG,
+		"scenario_version": PINNED_SCENARIO_VERSION,
 		"role_id": PLAYER_ROLE_ID,
 		"narrator": NARRATOR_ID,
 		"creation_key": _make_uuid(),
@@ -1424,7 +1488,7 @@ func _resume_saved_session() -> void:
 func _create_session(record: Dictionary) -> bool:
 	var payload := {
 		"scenario": SCENARIO_SLUG,
-		"scenario_version": PINNED_SCENARIO_VERSION,
+		"scenario_version": str(record.get("scenario_version", PREVIOUS_SCENARIO_VERSION)),
 		"role_id": PLAYER_ROLE_ID,
 		"narrator": NARRATOR_ID,
 	}
@@ -1483,9 +1547,10 @@ func _restore_session(record: Dictionary) -> void:
 		_update_controls()
 		return
 	_session_snapshot = session_response.get("data", {})
+	var session_version := str(_session_snapshot.get("scenario_version", ""))
 	if (
 		str(_session_snapshot.get("scenario", "")) != SCENARIO_SLUG
-		or str(_session_snapshot.get("scenario_version", "")) != PINNED_SCENARIO_VERSION
+		or session_version not in [PINNED_SCENARIO_VERSION, PREVIOUS_SCENARIO_VERSION]
 	):
 		_set_status(
 			"Den gemte session tilhører en anden scenarieversion end %s."
@@ -1495,6 +1560,19 @@ func _restore_session(record: Dictionary) -> void:
 		_operation_in_progress = false
 		_update_controls()
 		return
+	if str(_scenario.get("version", "")) != session_version:
+		var pinned: Dictionary = await _api.call(
+			"get_json", "/api/v1/scenarios/%s?version=%s" % [SCENARIO_SLUG, session_version], ""
+		)
+		var pinned_data: Variant = pinned.get("data", {})
+		if not pinned.get("ok", false) or not pinned_data is Dictionary or str(pinned_data.get("version", "")) != session_version:
+			_set_status("Den gemte scenarieversion kunne ikke hentes. Prøv igen.", "error")
+			_operation_in_progress = false
+			_update_controls()
+			return
+		_scenario = pinned_data
+		_update_scenario_labels()
+		_update_issue_board()
 	_current_turn_number = int(_session_snapshot.get("turn_number", 0))
 	var cached_reflection: Variant = record.get("reflection", {})
 	_reflection_result = cached_reflection if cached_reflection is Dictionary else {}
@@ -2227,6 +2305,14 @@ func _render_transcript() -> void:
 		else:
 			_add_message("Åbningen mangler", "Genoptag forhandlingen for at hente den seneste status.", "system")
 	else:
+		var overview := _learning_briefing_body("briefing_overview")
+		if not overview.is_empty():
+			_add_message("BAGGRUND · Paris 1919", _briefing_text(overview), "system")
+			var overview_links := VBoxContainer.new()
+			if _add_briefing_links(overview_links, overview):
+				_add_collapsible_notes("Læs baggrundskilden", overview_links)
+			else:
+				overview_links.free()
 		var opening_title := _reflection_text(_opening.get("title"))
 		if opening_title.is_empty():
 			opening_title = "Åbning"
@@ -2673,6 +2759,11 @@ func _update_issue_board() -> void:
 		)
 		section.add_child(toggle)
 		section.add_child(details)
+		var briefing := _learning_briefing_body("briefing_" + issue_id)
+		if not briefing.is_empty():
+			details.add_child(_make_label("HISTORISK BAGGRUND", 12, COLOR_GOLD, true))
+			details.add_child(_make_label(_briefing_text(briefing), 14, COLOR_TEXT))
+			_add_briefing_links(details, briefing)
 		var recommendation := _reflection_text(issue.get("current_recommendation"))
 		if not recommendation.is_empty():
 			var prefix := "Drøftelse" if _reflection_text(issue.get("last_action_type")) == "discussion" else "Rådgiverens forslag"
