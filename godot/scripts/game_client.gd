@@ -2448,8 +2448,10 @@ func _render_transcript() -> void:
 			else "Du kan fortsætte forhandlingen med et nyt indlæg."
 		)
 	elif not _opening.is_empty():
-		var goal := _reflection_text(_opening.get("player_goal"))
-		_next_prompt_label.text = _clip_board_text(goal, 170) if not goal.is_empty() else "Skriv et indlæg for at fortsætte."
+		var prompt := _reflection_text(_opening.get("player_prompt"))
+		if prompt.is_empty():
+			prompt = _reflection_text(_opening.get("player_goal"))
+		_next_prompt_label.text = _clip_board_text(prompt, 220) if not prompt.is_empty() else "Skriv et indlæg for at fortsætte."
 	else:
 		_next_prompt_label.text = "Åbningen vises her, når backendens initialiseringsjob er færdigt."
 

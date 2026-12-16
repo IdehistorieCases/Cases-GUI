@@ -20,7 +20,8 @@ func _run() -> void:
 		],
 		"negotiation_issues": [{"id": "shandong", "title": "Shandong", "description": "Hvem høres?"}],
 	})
-	client.set("_opening", {"title": "Åbning", "scene": "Ved bordet."})
+	client.set("_opening", {"title": "Åbning", "scene": "Ved bordet.",
+		"player_goal": "Afvej hensyn.", "player_prompt": "Hvem skal høres først?"})
 	client.call("_update_scenario_labels")
 	client.call("_render_transcript")
 	client.call("_update_issue_board")
@@ -32,6 +33,7 @@ func _run() -> void:
 	_expect(labels.has("Kina ønsker at få rettighederne tilbage."), "Issue briefing is displayed")
 	_expect(not _label_texts(client.get("_issue_board_container")).has("Hvem høres?"), "Briefings replace duplicate issue descriptions")
 	_expect(client.get("_scenario_summary_label").text == "Paris, 1919\nLæs baggrunden.", "Overview appears on the issue board")
+	_expect(client.get("_next_prompt_label").text == "Hvem skal høres først?", "Opening asks a concrete question")
 	_expect(client.call("_is_learning_source", "https://history.state.gov/example"), "Historical source is allowed")
 	_expect(not client.call("_is_learning_source", "https://history.state.gov.example.org/"), "Untrusted links are rejected")
 	client.set("_scenario", {"negotiation_issues": [{"id": "shandong", "title": "Shandong", "description": "Hvem høres?"}]})
