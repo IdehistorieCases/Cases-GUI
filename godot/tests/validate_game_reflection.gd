@@ -177,7 +177,8 @@ func _run() -> void:
 				"summary": "En kvalitativ refleksion.",
 				"player_choices": [],
 				"simulated_consequences": [
-					{"turn_number": 1, "details": {"consequence": "Kontrollen blev foreslået."}}
+					{"turn_number": 1, "event_type": "negotiation_turn_assessed", "details": {"consequence": "Generel gentagelse."}},
+					{"turn_number": 1, "event_type": "negotiation_issue_updated", "details": {"consequence": "Kontrollen blev foreslået."}}
 				],
 				"objectives": [
 					{"id": "weigh_security", "description": "Afvej sikkerhed og retfærdighed.", "reflection": "Du beskrev en afvejning."}
@@ -222,6 +223,7 @@ func _run() -> void:
 		completed_reflection_labels.has("Tur 1 · Kontrollen blev foreslået."),
 		"Negotiation consequences from reflection schema v2 are displayed"
 	)
+	_expect(not "Generel gentagelse." in "\n".join(completed_reflection_labels), "Turn summaries do not repeat issue consequences")
 	_expect(
 		"Afvej sikkerhed og retfærdighed." in "\n".join(completed_reflection_labels),
 		"Learning objectives show their description instead of a raw identifier"

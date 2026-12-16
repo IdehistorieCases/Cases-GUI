@@ -2591,8 +2591,14 @@ func _render_results() -> void:
 	var consequences: Variant = reflection.get("simulated_consequences", [])
 	if consequences is Array and not consequences.is_empty():
 		var consequence_lines := PackedStringArray()
+		var issue_turns: Dictionary = {}
+		for consequence in consequences:
+			if consequence is Dictionary and consequence.get("event_type") == "negotiation_issue_updated":
+				issue_turns[int(consequence.get("turn_number", 0))] = true
 		for consequence in consequences:
 			if not (consequence is Dictionary):
+				continue
+			if consequence.get("event_type") == "negotiation_turn_assessed" and issue_turns.has(int(consequence.get("turn_number", 0))):
 				continue
 			var details: Variant = consequence.get("details", {})
 			if not (details is Dictionary):
